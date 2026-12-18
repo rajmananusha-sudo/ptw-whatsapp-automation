@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>PTW Action Portal</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #121c2f;
+      --card2: #18253d;
+      --border: #263656;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --blue: #3b82f6;
+      --green: #16a34a;
+      --red: #dc2626;
+      --amber: #d97706;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding-bottom: 40px;
+    }
+    .topbar {
+      background: linear-gradient(135deg, #0f172a, #1e3a5f);
+      padding: 16px;
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .topbar .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(59, 130, 246, 0.22);
+      color: #93c5fd;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+    }
+    .topbar h1 {
+      margin: 8px 0 4px;
+      font-size: 18px;
+      line-height: 1.25;
+    }
+    .topbar .sub {
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .wrap {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 15px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 15px;
+      color: #e2e8f0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .meta-item {
+      background: var(--card2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 11px;
+    }
+    .meta-item label {
+      display: block;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+    .meta-item div {
+      font-size: 13px;
+      font-weight: 600;
+      word-break: break-word;
+    }
+    .status-pill {
+      display: inline-block;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .st-pending { background: rgba(217,119,6,.2); color: #fcd34d; border: 1px solid rgba(217,119,6,.45); }
+    .st-ok { background: rgba(22,163,74,.2); color: #86efac; border: 1px solid rgba(22,163,74,.45); }
+    .st-bad { background: rgba(220,38,38,.2); color: #fca5a5; border: 1px solid rgba(220,38,38,.45); }
+
+    .pdf-frame {
+      width: 100%;
+      height: 420px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #fff;
+    }
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    .btn {
+      flex: 1;
+      min-width: 130px;
+      border: none;
+      border-radius: 11px;
+      padding: 13px 14px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #fff;
+      text-align: center;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-blue { background: var(--blue); }
+    .btn-green { background: var(--green); }
+    .btn-red { background: var(--red); }
+    .btn-slate { background: #334155; }
+
+    .field-label {
+      display: block;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #cbd5e1;
+      margin: 12px 0 6px;
+    }
+    select, input[type="text"], textarea {
+      width: 100%;
+      background: var(--card2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 12px;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+    }
+    textarea { min-height: 74px; resize: vertical; }
+
+    .chip-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .chip {
+      background: var(--card2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: rgba(59, 130, 246, 0.25);
+      border-color: var(--blue);
+      color: #bfdbfe;
+    }
+
+    .photo-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .photo-slot {
+      background: var(--card2);
+      border: 1.5px dashed #3b4f75;
+      border-radius: 12px;
+      padding: 12px;
+      text-align: center;
+    }
+    .photo-slot img {
+      width: 100%;
+      height: 140px;
+      object-fit: cover;
+      border-radius: 8px;
+      margin-top: 8px;
+      border: 1px solid var(--border);
+    }
+    .photo-slot input[type="file"] { display: none; }
+    .cam-btn {
+      display: inline-block;
+      background: #1d4ed8;
+      color: #fff;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      width: 100%;
+    }
+    .gal-btn {
+      display: inline-block;
+      background: #334155;
+      color: #e2e8f0;
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      width: 100%;
+      margin-top: 6px;
+    }
+
+    /* Stage 3 OK / Not OK Tabs */
+    .tab-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      background: var(--card2);
+      padding: 6px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      margin-top: 6px;
+    }
+    .tab-opt {
+      padding: 12px;
+      border-radius: 9px;
+      text-align: center;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      color: var(--muted);
+    }
+    .tab-opt.active-ok {
+      background: rgba(22, 163, 74, 0.24);
+      border-color: var(--green);
+      color: #86efac;
+    }
+    .tab-opt.active-notok {
+      background: rgba(220, 38, 38, 0.24);
+      border-color: var(--red);
+      color: #fca5a5;
+    }
+
+    .stage-history-item {
+      background: var(--card2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      font-size: 13px;
+    }
+    .thumb-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .thumb-row img {
+      width: 100%;
+      height: 110px;
+      object-fit: cover;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .alert {
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+    .alert-ok { background: rgba(22,163,74,.2); border: 1px solid var(--green); color: #bbf7d0; }
+    .alert-err { background: rgba(220,38,38,.2); border: 1px solid var(--red); color: #fecaca; }
+    .alert-info { background: rgba(59,130,246,.2); border: 1px solid var(--blue); color: #bfdbfe; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="badge" id="stageBadge">Loading PTW...</span>
+    <h1 id="pageTitle">Civil PTW Verification Portal</h1>
+    <div class="sub" id="pageSub">Connecting to PTW workflow...</div>
+  </div>
+
+  <div class="wrap" id="mainWrap">
+    <div class="card">Loading PTW details...</div>
+  </div>
+
+  <script>
+    const token = window.location.pathname.split('/').filter(Boolean).pop();
+    let portalData = null;
+    let selectedActor = null;
+    let stage3Tab = 'OK';
+    const capturedFiles = { 0: null, 1: null };
+
+    function fmtTime(iso) {
+      if (!iso) return '-';
+      try {
+        return new Date(iso).toLocaleString();
+      } catch {
+        return iso;
+      }
+    }
+
+    function statusPillClass(s) {
+      if (!s) return 'st-pending';
+      if (s.includes('OK') && !s.includes('NOT_OK')) return 'st-ok';
+      if (s === 'APPROVED' || s === 'APPROVED FOR WORK') return 'st-ok';
+      if (s.includes('REJECT') || s.includes('NOT_OK') || s === 'NOT OK') return 'st-bad';
+      return 'st-pending';
+    }
+
+    async function compressImage(file) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            const maxDim = 1400;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w > h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+              else { w = Math.round((w * maxDim) / h); h = maxDim; }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            canvas.toBlob(
+              (blob) => {
+                resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
+              },
+              'image/jpeg',
+              0.84
+            );
+          };
+          img.onerror = () => resolve(file);
+          img.src = e.target.result;
+        };
+        reader.onerror = () => resolve(file);
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function loadPortal() {
+      const res = await fetch(`/api/ptw/token/${encodeURIComponent(token)}`);
+      const data = await res.json();
+      if (!res.ok) {
+        document.getElementById('stageBadge').textContent = 'Invalid Link';
+        document.getElementById('mainWrap').innerHTML =
+          `<div class="card"><div class="alert alert-err">${data.error || 'PTW link not found.'}</div></div>`;
+        return;
+      }
+      portalData = data;
+      render();
+    }
+
+    function renderStageCard(title, stg, showPhotos = false) {
+      if (!stg || (!stg.decision && stg.status === 'LOCKED')) return '';
+      const photosHtml = showPhotos && stg.photos && stg.photos.length
+        ? `<div class="thumb-row">${stg.photos.map((p) => `<img src="${p.url}" alt="${p.name}" />`).join('')}</div>`
+        : '';
+      return `
+        <div class="stage-history-item">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+            <strong>${title}</strong>
+            <span class="status-pill ${statusPillClass(stg.decision || stg.status)}">${stg.decision || stg.status}</span>
+          </div>
+          ${stg.actorName ? `<div>By: <strong>${stg.actorName}</strong> (${stg.actorRole || ''})</div>` : ''}
+          ${stg.timestamp ? `<div style="color:#94a3b8;font-size:12px;">Time: ${fmtTime(stg.timestamp)}</div>` : ''}
+          ${stg.remarks ? `<div style="margin-top:4px;color:#cbd5e1;">Remarks: ${stg.remarks}</div>` : ''}
+          ${photosHtml}
+        </div>
+      `;
+    }
+
+    function render() {
+      const { stage, isStageActive, stageContacts, record } = portalData;
+      const stageTitles = {
+        1: 'Stage 1 of 3 — PTW Approver (Approve / Reject)',
+        2: 'Stage 2 of 3 — PTW Authoriser (Verify + 2 Photos)',
+        3: 'Stage 3 of 3 — Auditor / Validator (2 Images + OK / Not OK)'
+      };
+      document.getElementById('stageBadge').textContent = stageTitles[stage];
+      document.getElementById('pageTitle').textContent = `${record.ptwType} — ${record.siteId}`;
+      document.getElementById('pageSub').textContent = `${record.siteName} (${record.country}) • PTW Ref: ${record.ptwRefNumber || record.id}`;
+
+      const pdfUrl = `/api/ptw/token/${encodeURIComponent(token)}/pdf?t=${Date.now()}`;
+
+      let actionHtml = '';
+      if (!isStageActive) {
+        const curStageObj = stage === 1 ? record.stage1 : stage === 2 ? record.stage2 : record.stage3;
+        actionHtml = `
+          <div class="card">
+            <h2>Stage ${stage} Status</h2>
+            <div class="alert alert-info">
+              This stage is already locked/completed.<br/>
+              <strong>Current Overall Status:</strong> ${record.overallStatus}<br/>
+              ${curStageObj?.actorName ? `<strong>Completed By:</strong> ${curStageObj.actorName} (${curStageObj.decision}) at ${fmtTime(curStageObj.timestamp)}` : ''}
+            </div>
+          </div>
+        `;
+      } else {
+        const chipsHtml = stageContacts
+          .map(
+            (c, idx) =>
+              `<button type="button" class="chip" data-idx="${idx}" onclick="selectContact(${idx})">${c.name} (${c.role})</button>`
+          )
+          .join('');
+
+        const renderPhotoSlot = (slotIdx, labelText) => `
+              <div class="photo-slot">
+                <div style="font-size:12px;font-weight:700;color:#cbd5e1;margin-bottom:6px;">${labelText}</div>
+                <label class="cam-btn" for="photoCam${slotIdx}">📷 Take Photo</label>
+                <input id="photoCam${slotIdx}" type="file" accept="image/*" capture="environment" onchange="handlePhoto(${slotIdx}, this)" />
+                <label class="gal-btn" for="photoGal${slotIdx}">🖼️ Choose from Gallery</label>
+                <input id="photoGal${slotIdx}" type="file" accept="image/*" onchange="handlePhoto(${slotIdx}, this)" />
+                <div id="photoPreview${slotIdx}" style="font-size:11.5px;color:#94a3b8;margin-top:6px;">No image selected</div>
+              </div>`;
+
+        const photosRequiredHtml =
+          stage === 2 || stage === 3
+            ? `
+            <label class="field-label">${stage === 2 ? 'Attach / Capture 2 Verification Photos (Required)' : 'Capture / Upload 2 Audit Images (Required)'}</label>
+            <div class="photo-grid">
+              ${renderPhotoSlot(0, 'Photo 1')}
+              ${renderPhotoSlot(1, 'Photo 2')}
+            </div>
+          `
+            : '';
+
+        let decisionButtonsHtml = '';
+        if (stage === 1) {
+          decisionButtonsHtml = `
+            <div class="btn-row">
+              <button type="button" class="btn btn-green" onclick="submitDecision('APPROVED')">✅ Approve PTW</button>
+              <button type="button" class="btn btn-red" onclick="submitDecision('REJECTED')">❌ Reject PTW</button>
+            </div>
+          `;
+        } else if (stage === 2) {
+          decisionButtonsHtml = `
+            <div class="btn-row">
+              <button type="button" class="btn btn-green" onclick="submitDecision('APPROVED FOR WORK')">✅ Approve for Work</button>
+              <button type="button" class="btn btn-red" onclick="submitDecision('REJECTED FOR WORK')">❌ Reject for Work</button>
+            </div>
+          `;
+        } else {
+          decisionButtonsHtml = `
+            <label class="field-label">Validation Decision Tab (Proceed Work?)</label>
+            <div class="tab-switch">
+              <div id="tabOk" class="tab-opt active-ok" onclick="setStage3Tab('OK')">✅ OK — Proceed Work</div>
+              <div id="tabNotOk" class="tab-opt" onclick="setStage3Tab('NOT OK')">⛔ NOT OK — Hold</div>
+            </div>
+            <div class="btn-row" style="margin-top:14px;">
+              <button type="button" class="btn btn-blue" onclick="submitDecision(stage3Tab)">Submit Final Validation</button>
+            </div>
+          `;
+        }
+
+        actionHtml = `
+          <div class="card" id="actionCard">
+            <h2>Take Action — Stage ${stage}</h2>
+            <label class="field-label">Select Your Name</label>
+            <div class="chip-list">${chipsHtml}</div>
+            <input type="text" id="actorNameInput" placeholder="Or type your name..." />
+            <input type="hidden" id="actorRoleInput" />
+            <input type="hidden" id="actorPhoneInput" />
+
+            ${photosRequiredHtml}
+
+            <label class="field-label">Remarks / Observations (Optional)</label>
+            <textarea id="remarksInput" placeholder="Enter safety remarks or observations..."></textarea>
+
+            ${decisionButtonsHtml}
+            <div id="submitFeedback" style="margin-top:12px;"></div>
+          </div>
+        `;
+      }
+
+      document.getElementById('mainWrap').innerHTML = `
+        <div class="card">
+          <h2>
+            <span>Permit Summary</span>
+            <span class="status-pill ${statusPillClass(record.overallStatus)}">${record.overallStatus}</span>
+          </h2>
+          <div class="meta-grid">
+            <div class="meta-item"><label>PTW Type</label><div>${record.ptwType}</div></div>
+            <div class="meta-item"><label>Site ID</label><div>${record.siteId}</div></div>
+            <div class="meta-item"><label>Site Name</label><div>${record.siteName}</div></div>
+            <div class="meta-item"><label>Detected At</label><div>${fmtTime(record.createdAt)}</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>PTW PDF Report</h2>
+          <iframe class="pdf-frame" src="${pdfUrl}"></iframe>
+          <div class="btn-row">
+            <a class="btn btn-slate" href="${pdfUrl}" target="_blank" rel="noopener">📄 Open Full PDF in New Tab</a>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Workflow Audit Trail</h2>
+          ${renderStageCard('Stage 1 — PTW Approver', record.stage1, false)}
+          ${renderStageCard('Stage 2 — PTW Authoriser', record.stage2, true)}
+          ${renderStageCard('Stage 3 — PTW Validator / Auditor', record.stage3, true)}
+        </div>
+
+        ${actionHtml}
+      `;
+    }
+
+    window.selectContact = (idx) => {
+      const c = portalData.stageContacts[idx];
+      selectedActor = c;
+      document.querySelectorAll('.chip').forEach((el) => el.classList.remove('active'));
+      const activeBtn = document.querySelector(`.chip[data-idx="${idx}"]`);
+      if (activeBtn) activeBtn.classList.add('active');
+      document.getElementById('actorNameInput').value = c.name;
+      document.getElementById('actorRoleInput').value = c.role || '';
+      document.getElementById('actorPhoneInput').value = c.phone || '';
+    };
+
+    window.setStage3Tab = (val) => {
+      stage3Tab = val;
+      document.getElementById('tabOk').className = val === 'OK' ? 'tab-opt active-ok' : 'tab-opt';
+      document.getElementById('tabNotOk').className = val === 'NOT OK' ? 'tab-opt active-notok' : 'tab-opt';
+    };
+
+    window.handlePhoto = async (slot, input) => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const previewEl = document.getElementById(`photoPreview${slot}`);
+      previewEl.innerHTML = 'Compressing photo...';
+      const compressed = await compressImage(file);
+      capturedFiles[slot] = compressed;
+      const url = URL.createObjectURL(compressed);
+      previewEl.innerHTML = `<img src="${url}" alt="Photo ${slot + 1}" />`;
+    };
+
+    window.submitDecision = async (decision) => {
+      const fb = document.getElementById('submitFeedback');
+      const actorName = (document.getElementById('actorNameInput')?.value || '').trim();
+      const actorRole = (document.getElementById('actorRoleInput')?.value || '').trim();
+      const actorPhone = (document.getElementById('actorPhoneInput')?.value || '').trim();
+      const remarks = (document.getElementById('remarksInput')?.value || '').trim();
+
+      if (!actorName) {
+        fb.innerHTML = `<div class="alert alert-err">Please select or enter your name first.</div>`;
+        return;
+      }
+
+      const stage = portalData.stage;
+      if ((stage === 2 || stage === 3) && (!capturedFiles[0] || !capturedFiles[1])) {
+        fb.innerHTML = `<div class="alert alert-err">Please capture/upload BOTH Photo 1 and Photo 2 before submitting.</div>`;
+        return;
+      }
+
+      const btns = document.querySelectorAll('#actionCard button');
+      btns.forEach((b) => (b.disabled = true));
+      fb.innerHTML = `<div class="alert alert-info">Uploading & embedding into Google Drive PDF... Please wait.</div>`;
+
+      try {
+        const fd = new FormData();
+        fd.append('actorName', actorName);
+        fd.append('actorRole', actorRole || (stage === 1 ? 'Approver' : stage === 2 ? 'Authoriser' : 'Validator'));
+        fd.append('actorPhone', actorPhone);
+        fd.append('decision', decision);
+        fd.append('remarks', remarks);
+        if (capturedFiles[0]) fd.append('photos', capturedFiles[0]);
+        if (capturedFiles[1]) fd.append('photos', capturedFiles[1]);
+
+        const res = await fetch(`/api/ptw/token/${encodeURIComponent(token)}/submit`, {
+          method: 'POST',
+          body: fd
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) {
+          throw new Error(json.error || 'Submission failed');
+        }
+        await loadPortal();
+      } catch (err) {
+        btns.forEach((b) => (b.disabled = false));
+        fb.innerHTML = `<div class="alert alert-err">${err.message}</div>`;
+      }
+    };
+
+    loadPortal();
+  </script>
+</body>
+</html>

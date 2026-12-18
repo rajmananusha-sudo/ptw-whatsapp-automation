@@ -1,0 +1,6 @@
+node_modules/
+.env
+data/
+tests/_tmp_e2e/
+*.log
+eng.traineddata

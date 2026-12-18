@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: ptw-whatsapp-automation
+    runtime: node
+    plan: free
+    healthCheckPath: /api/status
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: PORT
+        value: "4290"
+      - key: NODE_ENV
+        value: production
+      - key: AUTO_START_CLOUDFLARED
+        value: "false"
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: APPS_SCRIPT_DRIVE_SYNC_URL
+        sync: false
+      - key: CLOUD_SYNC_SECRET
+        value: ptw-cloud-secret-2026
+      - key: TIMEZONE
+        value: Africa/Kampala
+      - key: AUTO_PROCESS_NEW_PDFS
+        value: "true"
+      - key: BASELINE_EXISTING_ON_FIRST_RUN
+        value: "true"

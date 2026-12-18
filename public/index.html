@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PTW WhatsApp & Google Drive Automation</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #121c2f;
+      --card2: #18253d;
+      --border: #253656;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --blue: #3b82f6;
+      --green: #16a34a;
+      --red: #dc2626;
+      --amber: #d97706;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      background: linear-gradient(135deg, #0f172a, #1e3a5f);
+      padding: 18px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 20px; }
+    header p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+    .container { max-width: 1380px; margin: 0 auto; padding: 18px 24px 48px; }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 980px) { .grid-3 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 15px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 1000px) { .kpi-grid { grid-template-columns: repeat(3, 1fr); } }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .kpi .num { font-size: 24px; font-weight: 800; }
+    .kpi .lbl { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+    .btn {
+      border: none;
+      border-radius: 9px;
+      padding: 8px 13px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #fff;
+      background: var(--blue);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-green { background: var(--green); }
+    .btn-red { background: var(--red); }
+    .btn-slate { background: #334155; }
+    .btn-amber { background: var(--amber); }
+    .btn-sm { padding: 5px 9px; font-size: 11.5px; }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 9px 15px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: rgba(59, 130, 246, 0.22);
+      border-color: var(--blue);
+      color: #bfdbfe;
+    }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .pill-ok { background: rgba(22,163,74,.2); color: #86efac; }
+    .pill-warn { background: rgba(217,119,6,.2); color: #fcd34d; }
+    .pill-bad { background: rgba(220,38,38,.2); color: #fca5a5; }
+    .pill-info { background: rgba(59,130,246,.2); color: #93c5fd; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    th, td {
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    input, select {
+      background: var(--card2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12.5px;
+    }
+    .qr-box {
+      background: #fff;
+      padding: 8px;
+      border-radius: 10px;
+      display: inline-block;
+      margin-top: 8px;
+    }
+    .qr-box img { width: 170px; height: 170px; display: block; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; }
+    .row-actions { display: flex; gap: 5px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>PTW WhatsApp & Google Drive Automation Studio</h1>
+      <p>Watches <span class="mono" id="hdrDrivePath">G:\My Drive\Civil Checksheet Submissions</span> for <strong>UG-</strong> Excavation, Height &amp; Electrical PTWs</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="btn btn-slate" onclick="scanDriveNow()">🔍 Scan Drive Now</button>
+      <a class="btn btn-green" href="/api/excel/download">📊 Download Excel Summary</a>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="grid-3">
+      <!-- WhatsApp Card -->
+      <div class="card">
+        <h2>
+          <span>1. WhatsApp Web Session</span>
+          <span class="pill" id="waPill">Checking...</span>
+        </h2>
+        <div id="waBody" style="font-size:12.5px;color:var(--muted);">Loading...</div>
+        <div id="waActions" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+          <button id="btnWaConnect" class="btn btn-sm btn-green" onclick="waConnect(false)">Connect / Show QR</button>
+          <button id="btnWaRefreshQr" class="btn btn-sm btn-blue" onclick="waConnect(true)" style="display:none;">🔄 Refresh QR</button>
+          <button id="btnWaLogout" class="btn btn-sm btn-red" onclick="waLogout()">Logout Session</button>
+        </div>
+        <div id="waTestBox" style="display:none;margin-top:10px;gap:6px;">
+          <input id="waTestPhone" type="text" placeholder="+256 752600170" style="flex:1;" />
+          <button class="btn btn-sm btn-slate" onclick="waSendTest()">Send Test</button>
+        </div>
+      </div>
+
+      <!-- Tunnel Card -->
+      <div class="card">
+        <h2>
+          <span>2. Public Link Tunnel (Mobile Access)</span>
+          <span class="pill" id="tunnelPill">Checking...</span>
+        </h2>
+        <div id="tunnelBody" style="font-size:12.5px;color:var(--muted);">Loading...</div>
+      </div>
+
+      <!-- Drive & Excel Card -->
+      <div class="card">
+        <h2>
+          <span>3. Google Drive & Excel Sync</span>
+          <span class="pill" id="drivePill">Checking...</span>
+        </h2>
+        <div id="driveBody" style="font-size:12.5px;color:var(--muted);">Loading...</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+          <button class="btn btn-sm btn-blue" onclick="refreshExcel()">🔄 Refresh Excel in Drive</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="kpi-grid" id="kpiGrid"></div>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('workflows', this)">📋 PTW Workflows</button>
+      <button class="tab-btn" onclick="switchTab('drive', this)">📁 Existing Drive PTW PDFs</button>
+      <button class="tab-btn" onclick="switchTab('contacts', this)">👥 WhatsApp Role Groups</button>
+      <button class="tab-btn" onclick="switchTab('logs', this)">📜 Activity Logs</button>
+    </div>
+
+    <!-- Tab 1: Workflows -->
+    <div id="tab-workflows" class="card">
+      <h2>
+        <span>Active & Completed PTW Workflows</span>
+        <div style="display:flex;gap:8px;">
+          <select id="filterType" onchange="renderWorkflows()">
+            <option value="">All PTW Types</option>
+            <option value="Excavation PTW">Excavation PTW</option>
+            <option value="Height PTW">Height PTW</option>
+            <option value="Electrical PTW">Electrical PTW</option>
+          </select>
+        </div>
+      </h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>PTW Ref / Site</th>
+              <th>Type & File</th>
+              <th>Overall Status</th>
+              <th>Stage 1 (Approver)</th>
+              <th>Stage 2 (Authoriser + 2 Pics)</th>
+              <th>Stage 3 (Validator + 2 Pics)</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="workflowsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab 2: Drive Files -->
+    <div id="tab-drive" class="card" style="display:none;">
+      <h2>
+        <span>Existing PTW PDFs in Google Drive</span>
+        <button class="btn btn-sm btn-slate" onclick="loadDriveFiles()">Refresh File List</button>
+      </h2>
+      <p style="font-size:12px;color:var(--muted);margin-top:0;">
+        Historical PTW PDFs are baselined automatically so old permits don't spam WhatsApp. You can manually trigger the 3-stage WhatsApp workflow for any PDF below.
+      </p>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Site</th>
+              <th>PTW Type</th>
+              <th>PDF File Name</th>
+              <th>Workflow Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="driveFilesTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab 3: Contacts -->
+    <div id="tab-contacts" class="card" style="display:none;">
+      <h2>
+        <span>WhatsApp Recipient Groups</span>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-sm btn-blue" onclick="verifyContactsNow()">✅ Verify WhatsApp Numbers</button>
+          <button class="btn btn-sm btn-green" onclick="saveContacts()">💾 Save Contacts</button>
+        </div>
+      </h2>
+      <div id="contactsEditor" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;"></div>
+      <div id="verifyContactsResult" style="margin-top:12px;"></div>
+    </div>
+
+    <!-- Tab 4: Logs -->
+    <div id="tab-logs" class="card" style="display:none;">
+      <h2>System Activity Logs</h2>
+      <div id="logsContainer" class="mono" style="max-height:420px;overflow:auto;line-height:1.6;"></div>
+    </div>
+  </div>
+
+  <script>
+    let currentStatus = null;
+    let allWorkflows = [];
+    let contactsData = null;
+    let isRefreshing = false;
+
+    function fmtTime(iso) {
+      if (!iso) return '-';
+      return new Date(iso).toLocaleString();
+    }
+
+    function pillForStatus(s) {
+      if (!s) return 'pill-info';
+      if (s === 'FINAL_VALIDATED_OK' || s === 'APPROVED' || s === 'APPROVED FOR WORK' || s === 'OK') return 'pill-ok';
+      if (s.includes('REJECT') || s.includes('NOT_OK') || s === 'NOT OK') return 'pill-bad';
+      return 'pill-warn';
+    }
+
+    function switchTab(name, btn) {
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      ['workflows', 'drive', 'contacts', 'logs'].forEach((t) => {
+        document.getElementById(`tab-${t}`).style.display = t === name ? 'block' : 'none';
+      });
+      if (name === 'drive') loadDriveFiles();
+      if (name === 'contacts') loadContacts();
+    }
+
+    async function refreshStatus() {
+      if (isRefreshing) return;
+      isRefreshing = true;
+      try {
+        const [stRes, ptwRes] = await Promise.all([fetch('/api/status'), fetch('/api/ptws')]);
+        currentStatus = await stRes.json();
+        allWorkflows = await ptwRes.json();
+
+        document.getElementById('hdrDrivePath').textContent = currentStatus.driveWatchDir;
+
+        // WhatsApp card
+        const wa = currentStatus.whatsapp;
+        const waPill = document.getElementById('waPill');
+        waPill.textContent = wa.status.toUpperCase();
+        waPill.className = 'pill ' + (wa.status === 'connected' ? 'pill-ok' : wa.status === 'qr_ready' ? 'pill-warn' : 'pill-bad');
+        const btnConnect = document.getElementById('btnWaConnect');
+        const btnRefreshQr = document.getElementById('btnWaRefreshQr');
+        const testBox = document.getElementById('waTestBox');
+
+        let waHtml = '';
+        if (wa.status === 'connected') {
+          const phoneLabel = (wa.user?.id || '').split(':')[0] || wa.user?.id || 'WhatsApp Ready';
+          waHtml = `<div>Connected: <strong style="color:#86efac;">+${phoneLabel}</strong></div><div style="margin-top:4px;">Ready to send Stage 1/2/3 links automatically.</div>`;
+          btnConnect.style.display = 'none';
+          btnRefreshQr.style.display = 'none';
+          testBox.style.display = 'flex';
+        } else if (wa.status === 'qr_ready' && wa.qrDataUrl) {
+          waHtml = `<div>Scan QR in WhatsApp → Linked Devices:</div><div class="qr-box"><img src="${wa.qrDataUrl}" alt="WhatsApp QR"/></div>`;
+          btnConnect.style.display = 'none';
+          btnRefreshQr.style.display = 'inline-flex';
+          testBox.style.display = 'none';
+        } else if (wa.status === 'connecting') {
+          waHtml = `<div>Connecting to WhatsApp Web &amp; generating QR...</div>`;
+          btnConnect.style.display = 'inline-flex';
+          btnConnect.textContent = 'Connecting...';
+          btnRefreshQr.style.display = 'inline-flex';
+          testBox.style.display = 'none';
+        } else {
+          waHtml = `<div>${wa.lastError || 'Not connected. Click Connect / Show QR.'}</div>`;
+          btnConnect.style.display = 'inline-flex';
+          btnConnect.textContent = 'Connect / Show QR';
+          btnRefreshQr.style.display = 'none';
+          testBox.style.display = 'none';
+        }
+        document.getElementById('waBody').innerHTML = waHtml;
+
+      // Tunnel card
+      const tun = currentStatus.tunnel;
+      const tPill = document.getElementById('tunnelPill');
+      tPill.textContent = tun.hasPublicHttps ? 'HTTPS LIVE' : tun.status.toUpperCase();
+      tPill.className = 'pill ' + (tun.hasPublicHttps ? 'pill-ok' : 'pill-warn');
+      document.getElementById('tunnelBody').innerHTML = `
+        <div>Public Base URL:</div>
+        <div class="mono" style="color:#93c5fd;margin-top:4px;word-break:break-all;">${tun.publicBaseUrl}</div>
+        ${tun.lastError ? `<div style="color:#fca5a5;margin-top:4px;">${tun.lastError}</div>` : ''}
+      `;
+
+      // Drive card
+      const dPill = document.getElementById('drivePill');
+      dPill.textContent = currentStatus.driveAccessible ? 'CONNECTED' : 'PATH NOT FOUND';
+      dPill.className = 'pill ' + (currentStatus.driveAccessible ? 'pill-ok' : 'pill-bad');
+      document.getElementById('driveBody').innerHTML = `
+        <div>Excel Report: <span class="mono" style="color:#cbd5e1;">${currentStatus.excelFileName}</span></div>
+        <div style="margin-top:4px;">Auto-overwrites Drive PDFs on Stage 1, 2 & 3 updates.</div>
+      `;
+
+      // KPIs
+      const c = currentStatus.counts;
+      document.getElementById('kpiGrid').innerHTML = `
+        <div class="kpi"><div class="num">${c.total}</div><div class="lbl">Total PTWs</div></div>
+        <div class="kpi"><div class="num" style="color:#fcd34d;">${c.pendingStage1}</div><div class="lbl">Pending Approver</div></div>
+        <div class="kpi"><div class="num" style="color:#fdba74;">${c.pendingStage2}</div><div class="lbl">Pending Authoriser</div></div>
+        <div class="kpi"><div class="num" style="color:#93c5fd;">${c.pendingStage3}</div><div class="lbl">Pending Validator</div></div>
+        <div class="kpi"><div class="num" style="color:#86efac;">${c.finalOk}</div><div class="lbl">Final OK</div></div>
+        <div class="kpi"><div class="num" style="color:#fca5a5;">${c.rejectedOrHold}</div><div class="lbl">Rejected / Hold</div></div>
+      `;
+
+      renderWorkflows();
+      renderLogs();
+      } catch (err) {
+        console.error('Status refresh error:', err);
+      } finally {
+        isRefreshing = false;
+      }
+    }
+
+    function renderWorkflows() {
+      const fType = document.getElementById('filterType').value;
+      const list = fType ? allWorkflows.filter((r) => r.ptwType === fType) : allWorkflows;
+      const tbody = document.getElementById('workflowsTbody');
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:24px;">No PTW workflows triggered yet. New Excavation / Height / Electrical PTW PDFs saved in Google Drive will appear here automatically (or trigger one from "Existing Drive PTW PDFs").</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = list.map((r) => {
+        const activeLink =
+          r.overallStatus === 'PENDING_STAGE1' ? r.stage1Url :
+          r.overallStatus === 'PENDING_STAGE2' ? r.stage2Url :
+          r.overallStatus === 'PENDING_STAGE3' ? r.stage3Url : null;
+
+        return `
+          <tr>
+            <td>
+              <strong class="mono" style="color:#93c5fd;">${r.ptwRefNumber || r.id}</strong><br/>
+              <strong>${r.siteId}</strong> — ${r.siteName}<br/>
+              <span style="color:var(--muted);font-size:11px;">${r.country} • ${fmtTime(r.createdAt)}</span>
+            </td>
+            <td>
+              <span class="pill pill-info">${r.ptwType}</span><br/>
+              <span style="font-size:11.5px;color:#cbd5e1;">${r.fileName}</span>
+            </td>
+            <td><span class="pill ${pillForStatus(r.overallStatus)}">${r.overallStatus}</span></td>
+            <td>
+              <span class="pill ${pillForStatus(r.stage1?.decision || r.stage1?.status)}">${r.stage1?.decision || r.stage1?.status}</span><br/>
+              <span style="font-size:11.5px;">${r.stage1?.actorName || '-'}</span><br/>
+              ${r.stage1Url ? `<a href="${r.stage1Url}" target="_blank" style="color:#93c5fd;font-size:11px;">Stage 1 Link</a>` : ''}
+            </td>
+            <td>
+              <span class="pill ${pillForStatus(r.stage2?.decision || r.stage2?.status)}">${r.stage2?.decision || r.stage2?.status}</span><br/>
+              <span style="font-size:11.5px;">${r.stage2?.actorName || '-'} (${r.stage2?.photos?.length || 0} pics)</span><br/>
+              ${r.stage2Url ? `<a href="${r.stage2Url}" target="_blank" style="color:#93c5fd;font-size:11px;">Stage 2 Link</a>` : ''}
+            </td>
+            <td>
+              <span class="pill ${pillForStatus(r.stage3?.decision || r.stage3?.status)}">${r.stage3?.decision || r.stage3?.status}</span><br/>
+              <span style="font-size:11.5px;">${r.stage3?.actorName || '-'} (${r.stage3?.photos?.length || 0} pics)</span><br/>
+              ${r.stage3Url ? `<a href="${r.stage3Url}" target="_blank" style="color:#93c5fd;font-size:11px;">Stage 3 Link</a>` : ''}
+            </td>
+            <td>
+              <div class="row-actions">
+                <a class="btn btn-sm btn-slate" href="/api/ptws/${r.id}/pdf" target="_blank">📄 PDF</a>
+                ${activeLink ? `<a class="btn btn-sm btn-blue" href="${activeLink}" target="_blank">🔗 Open Stage</a>` : ''}
+                ${activeLink ? `<button class="btn btn-sm btn-amber" onclick="resendStage('${r.id}')">📲 Resend WA</button>` : ''}
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderLogs() {
+      const box = document.getElementById('logsContainer');
+      box.innerHTML = (currentStatus.logs || [])
+        .map((l) => `<div><span style="color:#64748b;">[${fmtTime(l.time)}]</span> <strong>[${l.level.toUpperCase()}]</strong> ${l.message}</div>`)
+        .join('');
+    }
+
+    async function loadDriveFiles() {
+      const tbody = document.getElementById('driveFilesTbody');
+      tbody.innerHTML = `<tr><td colspan="5">Scanning Drive PTW PDFs...</td></tr>`;
+      const res = await fetch('/api/drive/files');
+      const data = await res.json();
+      if (!data.ok) {
+        tbody.innerHTML = `<tr><td colspan="5">${data.error}</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = (data.files || []).slice(0, 150).map((f) => `
+        <tr>
+          <td><strong>${f.siteId}</strong> — ${f.siteName}<br/><span style="color:var(--muted);font-size:11px;">${f.country}</span></td>
+          <td><span class="pill pill-info">${f.ptwType}</span></td>
+          <td style="font-size:12px;">${f.fileName}</td>
+          <td>${f.trackedId ? `<span class="pill ${pillForStatus(f.trackedStatus)}">${f.trackedId}: ${f.trackedStatus}</span>` : '<span style="color:var(--muted);">Baselined (Not Started)</span>'}</td>
+          <td>
+            <button class="btn btn-sm btn-green" onclick="triggerDriveFile('${encodeURIComponent(f.drivePath)}')">▶ Start PTW Workflow</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function loadContacts() {
+      const res = await fetch('/api/contacts');
+      contactsData = await res.json();
+      const renderGroup = (key, title) => `
+        <div style="background:var(--card2);border:1px solid var(--border);border-radius:12px;padding:12px;">
+          <h3 style="margin:0 0 8px;font-size:13.5px;">${title}</h3>
+          <div id="grp-${key}">
+            ${contactsData[key].map((c, i) => `
+              <div style="display:grid;grid-template-columns:1fr 62px 1fr 28px;gap:5px;margin-bottom:6px;">
+                <input value="${c.name}" onchange="contactsData['${key}'][${i}].name=this.value" placeholder="Name" />
+                <input value="${c.role || ''}" onchange="contactsData['${key}'][${i}].role=this.value" placeholder="Role" />
+                <input value="${c.phone}" onchange="contactsData['${key}'][${i}].phone=this.value" placeholder="+256..." />
+                <button class="btn btn-sm btn-red" onclick="contactsData['${key}'].splice(${i},1);loadContactsRendered()">×</button>
+              </div>
+            `).join('')}
+          </div>
+          <button class="btn btn-sm btn-slate" onclick="contactsData['${key}'].push({name:'',role:'',phone:'+256 '});loadContactsRendered()">+ Add Person</button>
+        </div>
+      `;
+      window.loadContactsRendered = () => {
+        document.getElementById('contactsEditor').innerHTML =
+          renderGroup('approvers', 'Stage 1: PTW Approvers') +
+          renderGroup('authorisers', 'Stage 2: PTW Authorisers') +
+          renderGroup('validators', 'Stage 3: PTW Validators / Auditors');
+      };
+      window.loadContactsRendered();
+    }
+
+    async function saveContacts() {
+      await fetch('/api/contacts', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(contactsData)
+      });
+      alert('Contacts saved!');
+    }
+
+    async function verifyContactsNow() {
+      const box = document.getElementById('verifyContactsResult');
+      box.innerHTML = `<div style="color:#93c5fd;font-size:12.5px;">Checking all unique phone numbers on WhatsApp...</div>`;
+      const res = await fetch('/api/whatsapp/verify-contacts', { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        box.innerHTML = `<div style="color:#fca5a5;font-size:12.5px;">${json.error || 'Verification failed'}</div>`;
+        return;
+      }
+      box.innerHTML = `
+        <table>
+          <thead><tr><th>Name</th><th>Role</th><th>Phone</th><th>WhatsApp Status</th></tr></thead>
+          <tbody>
+            ${json.results.map((r) => `
+              <tr>
+                <td>${r.name}</td>
+                <td>${r.role || '-'}</td>
+                <td class="mono">${r.phone}</td>
+                <td>${r.exists ? '<span class="pill pill-ok">ACTIVE ON WHATSAPP</span>' : `<span class="pill pill-bad">${r.error || 'INACTIVE'}</span>`}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    async function waConnect(forceFresh = false) {
+      const btn = forceFresh ? document.getElementById('btnWaRefreshQr') : document.getElementById('btnWaConnect');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/whatsapp/connect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ forceFresh })
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          alert(err.error || 'Failed to start WhatsApp connection');
+        }
+        await refreshStatus();
+      } catch (err) {
+        alert('Error connecting WhatsApp: ' + err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function waLogout() {
+      if (!confirm('Disconnect current WhatsApp session and clear auth?')) return;
+      await fetch('/api/whatsapp/logout', { method: 'POST' });
+      await refreshStatus();
+    }
+
+    async function waSendTest() {
+      const phone = (document.getElementById('waTestPhone').value || '').trim();
+      if (!phone) return alert('Enter a phone number like +256 752600170');
+      const res = await fetch('/api/whatsapp/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone })
+      });
+      const json = await res.json();
+      if (json.ok) alert(`Test message sent to ${json.phone}!`);
+      else alert(`Failed: ${json.error || 'Unknown error'}`);
+    }
+    async function scanDriveNow() {
+      const r = await fetch('/api/drive/scan', { method: 'POST' }).then((x) => x.json());
+      alert(`Scan complete. Newly triggered PTWs: ${r.triggeredCount}`);
+      refreshStatus();
+    }
+    async function refreshExcel() {
+      await fetch('/api/excel/refresh', { method: 'POST' });
+      alert('Excel Summary Report refreshed in Google Drive!');
+      refreshStatus();
+    }
+    async function triggerDriveFile(encPath) {
+      const drivePath = decodeURIComponent(encPath);
+      const res = await fetch('/api/drive/trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ drivePath })
+      });
+      const json = await res.json();
+      if (!res.ok) return alert(json.error || 'Failed');
+      alert(`Started workflow ${json.record.id}!`);
+      refreshStatus();
+    }
+    async function resendStage(id) {
+      const res = await fetch(`/api/ptws/${id}/resend`, { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) return alert(json.error || 'Failed');
+      const sent = (json.results || []).filter((x) => x.ok).length;
+      alert(`WhatsApp resend for Stage ${json.stage}: ${sent}/${json.results.length} delivered.`);
+      refreshStatus();
+    }
+
+    refreshStatus();
+    setInterval(refreshStatus, 5000);
+  </script>
+</body>
+</html>
