@@ -12,7 +12,7 @@
  * 5. Add a Time-driven Trigger for `scanNewUgPtwPdfs` -> Every 1 minute.
  */
 
-const CLOUD_APP_URL = 'https://YOUR-CLOUD-APP.onrender.com'; // No trailing slash
+const CLOUD_APP_URL = 'https://ptw-whatsapp-automation.onrender.com'; // No trailing slash
 const CLOUD_SYNC_SECRET = 'ptw-cloud-secret-2026';
 const DRIVE_ROOT_FOLDER_NAME = 'Civil Checksheet Submissions';
 const EXCEL_REPORT_FILENAME = 'PTW_Workflow_Summary_Report.xlsx';
