@@ -11,6 +11,7 @@ function normalizePtwRefMatch(raw) {
   if (!raw) return null;
   return raw
     .replace(/^[Il1|]{2}([UZN])L/i, (_, c) => `II${c.toUpperCase()}L`)
+    .replace(/\bCountry:\s*[A-Za-z]+\s*/gi, '')
     .replace(/\s*\/\s*/g, '/')
     .replace(/\s+/g, ' ')
     .trim();
