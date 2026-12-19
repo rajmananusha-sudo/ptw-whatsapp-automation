@@ -55,6 +55,11 @@ app.get('/ptw/:token', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'ptw.html'));
 });
 
+// Read-Only Field Team Monitor & Download Portal
+app.get('/field', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'field.html'));
+});
+
 // ========================
 // SYSTEM STATUS & WHATSAPP
 // ========================
@@ -64,7 +69,9 @@ app.get('/api/status', (req, res) => {
     total: records.length,
     pendingStage1: records.filter((r) => r.overallStatus === 'PENDING_STAGE1').length,
     pendingStage2: records.filter((r) => r.overallStatus === 'PENDING_STAGE2').length,
-    pendingStage3: records.filter((r) => r.overallStatus === 'PENDING_STAGE3').length,
+    authorised: records.filter((r) =>
+      ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3'].includes(r.overallStatus)
+    ).length,
     finalOk: records.filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK').length,
     rejectedOrHold: records.filter((r) =>
       ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)
@@ -76,6 +83,7 @@ app.get('/api/status', (req, res) => {
     driveWatchDir: DRIVE_WATCH_DIR,
     driveAccessible: fs.existsSync(DRIVE_WATCH_DIR),
     cloudBridgeConfigured: Boolean(getCloudSyncUrl()),
+    fieldMonitorUrl: `${tunnel.getPublicBaseUrl()}/field`,
     excelFileName: EXCEL_REPORT_FILENAME,
     excelDrivePath: path.join(DRIVE_WATCH_DIR, EXCEL_REPORT_FILENAME),
     tunnel: tunnel.getStatus(),
@@ -162,18 +170,79 @@ function decorateRecord(r) {
   };
 }
 
+async function streamRecordPdf(rec, res, asDownload = false) {
+  await workflow.ensureLocalAssets(rec);
+  const filePath = fs.existsSync(rec.workingPdfPath) ? rec.workingPdfPath : rec.originalLocalPath;
+  if (!filePath || !fs.existsSync(filePath)) return res.status(404).send('PDF file missing');
+  res.setHeader('Content-Type', 'application/pdf');
+  const disp = asDownload ? 'attachment' : 'inline';
+  res.setHeader('Content-Disposition', `${disp}; filename="${encodeURIComponent(rec.fileName)}"`);
+  fs.createReadStream(filePath).pipe(res);
+}
+
+function sanitizeFieldRecord(r) {
+  return {
+    id: r.id,
+    ptwRefNumber: r.ptwRefNumber || r.id,
+    ptwType: r.ptwType,
+    country: r.country,
+    siteId: r.siteId,
+    siteName: r.siteName,
+    fileName: r.fileName,
+    overallStatus: r.overallStatus,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    canDownloadAuthorised: [
+      'AUTHORISED_FOR_WORK',
+      'PENDING_STAGE3',
+      'FINAL_VALIDATED_OK',
+      'PENDING_STAGE2'
+    ].includes(r.overallStatus),
+    stage1: {
+      status: r.stage1?.status,
+      decision: r.stage1?.decision,
+      actorName: r.stage1?.actorName,
+      actorRole: r.stage1?.actorRole,
+      timestamp: r.stage1?.timestamp
+    },
+    stage2: {
+      status: r.stage2?.status,
+      decision: r.stage2?.decision,
+      actorName: r.stage2?.actorName,
+      actorRole: r.stage2?.actorRole,
+      timestamp: r.stage2?.timestamp,
+      photoCount: r.stage2?.photos?.length || 0
+    },
+    stage3: {
+      status: r.stage3?.status,
+      decision: r.stage3?.decision,
+      actorName: r.stage3?.actorName,
+      actorRole: r.stage3?.actorRole,
+      timestamp: r.stage3?.timestamp,
+      photoCount: r.stage3?.photos?.length || 0
+    }
+  };
+}
+
+app.get('/api/field/ptws', (req, res) => {
+  res.json(store.getAllRecords().map(sanitizeFieldRecord));
+});
+
+app.get('/api/field/ptws/:id/pdf', async (req, res) => {
+  const rec = store.getRecord(req.params.id);
+  if (!rec) return res.status(404).send('PTW not found');
+  const dl = req.query.download === '1';
+  await streamRecordPdf(rec, res, dl);
+});
+
 app.get('/api/ptws', (req, res) => {
   res.json(store.getAllRecords().map(decorateRecord));
 });
 
-app.get('/api/ptws/:id/pdf', (req, res) => {
+app.get('/api/ptws/:id/pdf', async (req, res) => {
   const rec = store.getRecord(req.params.id);
   if (!rec) return res.status(404).send('PTW not found');
-  const filePath = fs.existsSync(rec.workingPdfPath) ? rec.workingPdfPath : rec.originalLocalPath;
-  if (!filePath || !fs.existsSync(filePath)) return res.status(404).send('PDF file missing');
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(rec.fileName)}"`);
-  fs.createReadStream(filePath).pipe(res);
+  await streamRecordPdf(rec, res, false);
 });
 
 app.post('/api/ptws/:id/resend', async (req, res) => {
@@ -183,7 +252,7 @@ app.post('/api/ptws/:id/resend', async (req, res) => {
   let stage = 0;
   if (rec.overallStatus === 'PENDING_STAGE1') stage = 1;
   else if (rec.overallStatus === 'PENDING_STAGE2') stage = 2;
-  else if (rec.overallStatus === 'PENDING_STAGE3') stage = 3;
+  else if (['AUTHORISED_FOR_WORK', 'PENDING_STAGE3'].includes(rec.overallStatus)) stage = 3;
 
   if (!stage) {
     return res.status(400).json({ error: `PTW is already finished (${rec.overallStatus}).` });
@@ -289,7 +358,7 @@ app.get('/api/ptw/token/:token', (req, res) => {
   const isStageActive =
     (stage === 1 && record.overallStatus === 'PENDING_STAGE1') ||
     (stage === 2 && record.overallStatus === 'PENDING_STAGE2') ||
-    (stage === 3 && record.overallStatus === 'PENDING_STAGE3');
+    (stage === 3 && ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3'].includes(record.overallStatus));
 
   const mapPhotoUrl = (photo, stg) => ({
     name: photo.originalName,
@@ -341,15 +410,10 @@ app.get('/api/ptw/token/:token', (req, res) => {
   });
 });
 
-app.get('/api/ptw/token/:token/pdf', (req, res) => {
+app.get('/api/ptw/token/:token/pdf', async (req, res) => {
   const resolved = store.resolveToken(req.params.token);
   if (!resolved) return res.status(404).send('Invalid link');
-  const rec = resolved.record;
-  const filePath = fs.existsSync(rec.workingPdfPath) ? rec.workingPdfPath : rec.originalLocalPath;
-  if (!filePath || !fs.existsSync(filePath)) return res.status(404).send('PDF missing');
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(rec.fileName)}"`);
-  fs.createReadStream(filePath).pipe(res);
+  await streamRecordPdf(resolved.record, res, false);
 });
 
 app.post('/api/ptw/token/:token/submit', upload.array('photos', 2), async (req, res) => {
@@ -367,11 +431,15 @@ app.post('/api/ptw/token/:token/submit', upload.array('photos', 2), async (req, 
   }
 });
 
-app.get('/api/media/:ptwId/:stageDir/:filename', (req, res) => {
+app.get('/api/media/:ptwId/:stageDir/:filename', async (req, res) => {
   const safePtw = path.basename(req.params.ptwId);
   const safeStage = path.basename(req.params.stageDir);
   const safeFile = path.basename(req.params.filename);
   const target = path.join(UPLOADS_DIR, safePtw, safeStage, safeFile);
+  if (!fs.existsSync(target)) {
+    const rec = store.getRecord(safePtw);
+    if (rec) await workflow.ensureLocalAssets(rec);
+  }
   if (!fs.existsSync(target)) return res.status(404).send('Image not found');
   res.sendFile(target);
 });
@@ -388,6 +456,7 @@ const server = app.listen(PORT, async () => {
   ) {
     tunnel.start();
   }
+  await store.restoreFromCloudIfEmpty();
   await workflow.start();
   await whatsapp.connect();
 });

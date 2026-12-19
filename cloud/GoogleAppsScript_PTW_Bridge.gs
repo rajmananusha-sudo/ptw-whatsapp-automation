@@ -2,19 +2,15 @@
  * Google Apps Script 24x7 Bridge for PTW WhatsApp Automation
  * -----------------------------------------------------------
  * Runs on Google's cloud servers even when your Windows PC is OFF.
- *
- * Setup:
- * 1. Go to https://script.google.com -> New Project -> paste this entire file.
- * 2. Update CLOUD_APP_URL, CLOUD_SYNC_SECRET, and DRIVE_ROOT_FOLDER_NAME below.
- * 3. Run `baselineExistingPtwFiles()` ONCE (so old historical PDFs are not sent to WhatsApp).
- * 4. Click Deploy -> New deployment -> Web app (Execute as: Me, Who has access: Anyone).
- *    Copy the Web App URL into `.env` / Render env `APPS_SCRIPT_DRIVE_SYNC_URL`.
- * 5. Add a Time-driven Trigger for `scanNewUgPtwPdfs` -> Every 1 minute.
+ * Also persists PTW history, Excel data, PDFs, photos, and WhatsApp session
+ * inside `_PTW_Automation_State` in Google Drive so Render Free restarts never
+ * reset your data or log out WhatsApp.
  */
 
 const CLOUD_APP_URL = 'https://ptw-whatsapp-automation.onrender.com'; // No trailing slash
 const CLOUD_SYNC_SECRET = 'ptw-cloud-secret-2026';
 const DRIVE_ROOT_FOLDER_NAME = 'Civil Checksheet Submissions';
+const STATE_FOLDER_NAME = '_PTW_Automation_State';
 const EXCEL_REPORT_FILENAME = 'PTW_Workflow_Summary_Report.xlsx';
 
 function isEligibleUgPtwName(fileName) {
@@ -38,6 +34,39 @@ function getRootFolder() {
   return folders.next();
 }
 
+function getStateFolder() {
+  const root = getRootFolder();
+  const existing = root.getFoldersByName(STATE_FOLDER_NAME);
+  if (existing.hasNext()) return existing.next();
+  return root.createFolder(STATE_FOLDER_NAME);
+}
+
+function upsertTextFile(folder, fileName, content) {
+  const files = folder.getFilesByName(fileName);
+  if (files.hasNext()) {
+    const f = files.next();
+    f.setContent(content);
+    while (files.hasNext()) files.next().setTrashed(true);
+    return f.getId();
+  }
+  return folder.createFile(fileName, content, MimeType.PLAIN_TEXT).getId();
+}
+
+function readTextFile(folder, fileName) {
+  const files = folder.getFilesByName(fileName);
+  if (!files.hasNext()) return null;
+  return files.next().getBlob().getDataAsString('UTF-8');
+}
+
+function upsertBinaryFile(folder, fileName, mimeType, bytes) {
+  const existing = folder.getFilesByName(fileName);
+  while (existing.hasNext()) {
+    existing.next().setTrashed(true);
+  }
+  const blob = Utilities.newBlob(bytes, mimeType, fileName);
+  return folder.createFile(blob).getId();
+}
+
 function collectUgPtwFiles(folder, countryHint, siteHint, out) {
   const files = folder.getFiles();
   while (files.hasNext()) {
@@ -55,7 +84,7 @@ function collectUgPtwFiles(folder, countryHint, siteHint, out) {
   while (subs.hasNext()) {
     const sub = subs.next();
     const subName = sub.getName();
-    // Skip Zambia/Nigeria folders completely
+    if (subName === STATE_FOLDER_NAME) continue;
     if (/^(zambia|nigeria|zm-|ng-)/i.test(subName)) continue;
     const nextCountry = /^uganda$/i.test(subName) ? 'Uganda' : countryHint;
     const nextSite = /^ug-/i.test(subName) ? subName : siteHint;
@@ -72,9 +101,6 @@ function saveSeenMap(map) {
   PropertiesService.getScriptProperties().setProperty('SEEN_PTW_IDS', JSON.stringify(map));
 }
 
-/**
- * Run ONCE before enabling the 1-minute trigger so existing PDFs are baselined.
- */
 function baselineExistingPtwFiles() {
   const root = getRootFolder();
   const list = [];
@@ -87,9 +113,6 @@ function baselineExistingPtwFiles() {
   Logger.log('Baselined ' + list.length + ' UG- PTW PDFs.');
 }
 
-/**
- * Run every 1 minute via Apps Script Time-driven trigger.
- */
 function scanNewUgPtwPdfs() {
   // Keep Render Free instance awake during 1-minute trigger
   try {
@@ -134,15 +157,16 @@ function scanNewUgPtwPdfs() {
   if (sent > 0) saveSeenMap(seen);
 }
 
-/**
- * Web App endpoint called by the 24x7 Cloud App to overwrite Drive PDFs and update the Excel file.
- */
+function jsonOut(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
 function doPost(e) {
   try {
     const body = JSON.parse(e.postData.contents || '{}');
     if (CLOUD_SYNC_SECRET && body.secret !== CLOUD_SYNC_SECRET) {
-      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized' }))
-        .setMimeType(ContentService.MimeType.JSON);
+      return jsonOut({ ok: false, error: 'Unauthorized' });
     }
 
     if (body.action === 'overwrite_pdf' && body.fileId && body.base64) {
@@ -152,15 +176,13 @@ function doPost(e) {
       const parents = oldFile.getParents();
       const parent = parents.hasNext() ? parents.next() : getRootFolder();
 
-      // Create updated file & trash old copy (and record new fileId in seen map)
       const newFile = parent.createFile(blob);
       const seen = getSeenMap();
       seen[newFile.getId()] = Date.now();
       saveSeenMap(seen);
       oldFile.setTrashed(true);
 
-      return ContentService.createTextOutput(JSON.stringify({ ok: true, newFileId: newFile.getId() }))
-        .setMimeType(ContentService.MimeType.JSON);
+      return jsonOut({ ok: true, newFileId: newFile.getId() });
     }
 
     if (body.action === 'upload_excel' && body.base64) {
@@ -168,21 +190,52 @@ function doPost(e) {
       const bytes = Utilities.base64Decode(body.base64);
       const name = body.fileName || EXCEL_REPORT_FILENAME;
       const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-      const blob = Utilities.newBlob(bytes, mime, name);
-
-      const existing = root.getFilesByName(name);
-      while (existing.hasNext()) {
-        existing.next().setTrashed(true);
-      }
-      const created = root.createFile(blob);
-      return ContentService.createTextOutput(JSON.stringify({ ok: true, fileId: created.getId() }))
-        .setMimeType(ContentService.MimeType.JSON);
+      const fileId = upsertBinaryFile(root, name, mime, bytes);
+      return jsonOut({ ok: true, fileId: fileId });
     }
 
-    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unknown action' }))
-      .setMimeType(ContentService.MimeType.JSON);
+    if (body.action === 'save_state') {
+      const stateDir = getStateFolder();
+      if (typeof body.dbJson === 'string') {
+        upsertTextFile(stateDir, 'ptw-db.json', body.dbJson);
+      }
+      if (typeof body.waAuthJson === 'string') {
+        upsertTextFile(stateDir, 'whatsapp-auth-bundle.json', body.waAuthJson);
+      }
+      return jsonOut({ ok: true });
+    }
+
+    if (body.action === 'load_state') {
+      const stateDir = getStateFolder();
+      return jsonOut({
+        ok: true,
+        dbJson: readTextFile(stateDir, 'ptw-db.json'),
+        waAuthJson: readTextFile(stateDir, 'whatsapp-auth-bundle.json')
+      });
+    }
+
+    if (body.action === 'save_asset' && body.assetKey && body.base64) {
+      const stateDir = getStateFolder();
+      const bytes = Utilities.base64Decode(body.base64);
+      const fileId = upsertBinaryFile(
+        stateDir,
+        body.assetKey,
+        body.mimeType || 'application/octet-stream',
+        bytes
+      );
+      return jsonOut({ ok: true, fileId: fileId });
+    }
+
+    if (body.action === 'load_asset' && body.assetKey) {
+      const stateDir = getStateFolder();
+      const files = stateDir.getFilesByName(body.assetKey);
+      if (!files.hasNext()) return jsonOut({ ok: false, error: 'Asset not found' });
+      const b64 = Utilities.base64Encode(files.next().getBlob().getBytes());
+      return jsonOut({ ok: true, base64: b64 });
+    }
+
+    return jsonOut({ ok: false, error: 'Unknown action' });
   } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message }))
-      .setMimeType(ContentService.MimeType.JSON);
+    return jsonOut({ ok: false, error: err.message });
   }
 }

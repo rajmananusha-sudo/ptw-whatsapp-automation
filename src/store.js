@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { DEFAULT_ROLES } = require('./config');
+const { saveCloudState, loadCloudState, getCloudSyncUrl } = require('./cloudDriveSync');
 
 const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
@@ -31,6 +32,53 @@ function defaultState() {
 class Store {
   constructor() {
     this.state = this.load();
+    this.cloudSaveTimer = null;
+  }
+
+  async restoreFromCloudIfEmpty() {
+    if (!getCloudSyncUrl()) return { restored: false };
+    const hasRecords = Object.keys(this.state.records || {}).length > 0;
+    const hasCreds = fs.existsSync(path.join(AUTH_DIR, 'creds.json'));
+    if (hasRecords && hasCreds) return { restored: false };
+
+    try {
+      const cloud = await loadCloudState();
+      let restoredDb = false;
+      let restoredAuth = false;
+
+      if (!hasRecords && cloud && cloud.dbJson) {
+        const parsed = JSON.parse(cloud.dbJson);
+        if (parsed && parsed.records) {
+          fs.writeFileSync(DB_FILE, JSON.stringify(parsed, null, 2), 'utf8');
+          this.state = this.load();
+          restoredDb = true;
+        }
+      }
+
+      if (!hasCreds && cloud && cloud.waAuthJson) {
+        const bundle = JSON.parse(cloud.waAuthJson);
+        if (bundle && typeof bundle === 'object' && bundle['creds.json']) {
+          fs.mkdirSync(AUTH_DIR, { recursive: true });
+          for (const [fname, content] of Object.entries(bundle)) {
+            const safe = path.basename(fname);
+            if (!safe.endsWith('.json')) continue;
+            fs.writeFileSync(path.join(AUTH_DIR, safe), String(content), 'utf8');
+          }
+          restoredAuth = true;
+        }
+      }
+
+      if (restoredDb || restoredAuth) {
+        this.addLog(
+          'success',
+          `Restored cloud state from Google Drive (records: ${restoredDb}, whatsappAuth: ${restoredAuth}).`
+        );
+      }
+      return { restoredDb, restoredAuth };
+    } catch (err) {
+      console.warn('Cloud state restore warning:', err.message);
+      return { restored: false, error: err.message };
+    }
   }
 
   load() {
@@ -62,6 +110,16 @@ class Store {
     const tmp = `${DB_FILE}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), 'utf8');
     fs.renameSync(tmp, DB_FILE);
+
+    if (getCloudSyncUrl()) {
+      clearTimeout(this.cloudSaveTimer);
+      this.cloudSaveTimer = setTimeout(() => {
+        try {
+          const dbJson = fs.readFileSync(DB_FILE, 'utf8');
+          saveCloudState({ dbJson }).catch(() => {});
+        } catch {}
+      }, 2500);
+    }
   }
 
   addLog(level, message, meta = {}) {

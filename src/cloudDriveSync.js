@@ -57,9 +57,52 @@ async function pushCloudExcel({ fileName, localExcelPath }) {
   });
 }
 
+async function saveCloudState({ dbJson, waAuthJson }) {
+  if (!getCloudSyncUrl()) return { skipped: true };
+  return postToAppsScript({
+    action: 'save_state',
+    ...(typeof dbJson === 'string' ? { dbJson } : {}),
+    ...(typeof waAuthJson === 'string' ? { waAuthJson } : {})
+  });
+}
+
+async function loadCloudState() {
+  if (!getCloudSyncUrl()) return { skipped: true };
+  return postToAppsScript({ action: 'load_state' });
+}
+
+async function saveCloudAsset({ assetKey, localPath, mimeType }) {
+  if (!getCloudSyncUrl() || !assetKey || !localPath || !fs.existsSync(localPath)) {
+    return { skipped: true };
+  }
+  const bytes = fs.readFileSync(localPath);
+  return postToAppsScript({
+    action: 'save_asset',
+    assetKey,
+    mimeType: mimeType || 'application/octet-stream',
+    base64: bytes.toString('base64')
+  });
+}
+
+async function loadCloudAssetToFile(assetKey, destPath) {
+  if (!getCloudSyncUrl() || !assetKey) return false;
+  try {
+    const res = await postToAppsScript({ action: 'load_asset', assetKey });
+    if (res && res.ok && res.base64) {
+      fs.writeFileSync(destPath, Buffer.from(res.base64, 'base64'));
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 module.exports = {
   getCloudSyncUrl,
   getCloudSyncSecret,
   pushCloudPdfOverwrite,
-  pushCloudExcel
+  pushCloudExcel,
+  saveCloudState,
+  loadCloudState,
+  saveCloudAsset,
+  loadCloudAssetToFile
 };

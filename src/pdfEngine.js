@@ -34,15 +34,16 @@ async function normalizeImageToJpegBuffer(imagePath) {
 function overallBadge(record) {
   switch (record.overallStatus) {
     case 'FINAL_VALIDATED_OK':
-      return { text: 'PTW VALIDATED - OK TO PROCEED', bg: rgb(0.06, 0.48, 0.25), fg: rgb(1, 1, 1) };
+      return { text: 'PTW AUTHORISED & AUDITED (OK)', bg: rgb(0.05, 0.42, 0.22), fg: rgb(1, 1, 1) };
+    case 'AUTHORISED_FOR_WORK':
+    case 'PENDING_STAGE3':
+      return { text: 'PTW AUTHORISED FOR WORK', bg: rgb(0.06, 0.52, 0.30), fg: rgb(1, 1, 1) };
     case 'STAGE3_NOT_OK':
-      return { text: 'PTW VALIDATION - NOT OK (HOLD)', bg: rgb(0.75, 0.14, 0.14), fg: rgb(1, 1, 1) };
+      return { text: 'PTW AUDIT - NOT OK (HOLD)', bg: rgb(0.75, 0.14, 0.14), fg: rgb(1, 1, 1) };
     case 'STAGE2_REJECTED':
       return { text: 'PTW REJECTED BY AUTHORISER', bg: rgb(0.75, 0.14, 0.14), fg: rgb(1, 1, 1) };
     case 'STAGE1_REJECTED':
       return { text: 'PTW REJECTED BY APPROVER', bg: rgb(0.75, 0.14, 0.14), fg: rgb(1, 1, 1) };
-    case 'PENDING_STAGE3':
-      return { text: 'AUTHORISED - PENDING VALIDATOR', bg: rgb(0.12, 0.35, 0.68), fg: rgb(1, 1, 1) };
     case 'PENDING_STAGE2':
       return { text: 'STAGE 1 APPROVED - PENDING AUTHORISER', bg: rgb(0.76, 0.46, 0.04), fg: rgb(1, 1, 1) };
     default:
@@ -167,7 +168,7 @@ async function generateStampedPdf(record) {
   });
   cursorY -= 36;
 
-  const drawStageCard = (title, stageData, accentColor) => {
+  const drawStageCard = (title, stageData, accentColor, pendingFallback = 'PENDING') => {
     const remarksLines = wrapText(stageData?.remarks || 'No remarks', 82).slice(0, 2);
     const boxH = 74 + remarksLines.length * 11;
 
@@ -195,7 +196,7 @@ async function generateStampedPdf(record) {
       color: rgb(1, 1, 1)
     });
 
-    const statusLabel = stageData?.decision || 'PENDING';
+    const statusLabel = stageData?.decision || pendingFallback;
     const actorLabel = stageData?.actorName
       ? `${stageData.actorName} (${stageData.actorRole || ''}) ${stageData.actorPhone || ''}`.trim()
       : '-';
@@ -236,9 +237,16 @@ async function generateStampedPdf(record) {
     cursorY -= boxH + 10;
   };
 
-  drawStageCard('STAGE 1 — PTW APPROVER (NBH / DH)', record.stage1, rgb(0.14, 0.33, 0.56));
-  drawStageCard('STAGE 2 — PTW AUTHORISER (DE)', record.stage2, rgb(0.55, 0.33, 0.06));
-  drawStageCard('STAGE 3 — PTW VALIDATOR / AUDITOR', record.stage3, rgb(0.08, 0.42, 0.27));
+  drawStageCard('STAGE 1 — PTW APPROVER (NBH / DH) [MANDATORY]', record.stage1, rgb(0.14, 0.33, 0.56));
+  drawStageCard('STAGE 2 — PTW AUTHORISER (DE) [MANDATORY]', record.stage2, rgb(0.55, 0.33, 0.06));
+  drawStageCard(
+    'STAGE 3 — PTW VALIDATOR / AUDITOR [OPTIONAL AUDIT]',
+    record.stage3,
+    rgb(0.08, 0.42, 0.27),
+    record.overallStatus === 'AUTHORISED_FOR_WORK'
+      ? 'OPTIONAL AUDIT PENDING (WORK AUTHORISED)'
+      : 'OPTIONAL'
+  );
 
   // Helper to render 2 photos side-by-side
   const drawPhotoPair = async (sectionTitle, photos, targetPageRef) => {

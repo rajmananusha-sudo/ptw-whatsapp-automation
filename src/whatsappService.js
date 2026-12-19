@@ -5,6 +5,7 @@ const QRCode = require('qrcode');
 const pino = require('pino');
 const { normalizePhone } = require('./config');
 const { AUTH_DIR } = require('./store');
+const { saveCloudState, getCloudSyncUrl } = require('./cloudDriveSync');
 
 class WhatsAppService extends EventEmitter {
   constructor(store) {
@@ -19,6 +20,38 @@ class WhatsAppService extends EventEmitter {
     this.reconnectTimer = null;
     this.intentionalDisconnect = false;
     this.sentMessageCache = new Map();
+    this.authSyncTimer = null;
+
+    // Watchdog: auto-reconnect every 45s if dropped unexpectedly while auth exists
+    this.watchdogTimer = setInterval(() => {
+      if (
+        !this.intentionalDisconnect &&
+        (this.status === 'disconnected' || this.status === 'error') &&
+        fs.existsSync(path.join(AUTH_DIR, 'creds.json'))
+      ) {
+        this.connect().catch(() => {});
+      }
+    }, 45000);
+  }
+
+  scheduleAuthBackup(clear = false) {
+    if (!getCloudSyncUrl()) return;
+    clearTimeout(this.authSyncTimer);
+    this.authSyncTimer = setTimeout(() => {
+      if (clear) {
+        saveCloudState({ waAuthJson: '' }).catch(() => {});
+        return;
+      }
+      try {
+        if (!fs.existsSync(path.join(AUTH_DIR, 'creds.json'))) return;
+        const files = fs.readdirSync(AUTH_DIR).filter((f) => f.endsWith('.json'));
+        const bundle = {};
+        for (const f of files) {
+          bundle[f] = fs.readFileSync(path.join(AUTH_DIR, f), 'utf8');
+        }
+        saveCloudState({ waAuthJson: JSON.stringify(bundle) }).catch(() => {});
+      } catch {}
+    }, 4000);
   }
 
   getStatus() {
@@ -96,7 +129,10 @@ class WhatsAppService extends EventEmitter {
 
       this.sock = sock;
 
-      sock.ev.on('creds.update', saveCreds);
+      sock.ev.on('creds.update', async () => {
+        await saveCreds();
+        if (this.status === 'connected') this.scheduleAuthBackup(false);
+      });
 
       sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect, qr } = update;
@@ -121,6 +157,7 @@ class WhatsAppService extends EventEmitter {
           this.user = sock.user || null;
           this.emit('status', this.getStatus());
           this.store.addLog('success', `WhatsApp connected as ${this.user?.id || 'device'}.`);
+          this.scheduleAuthBackup(false);
         }
 
         if (connection === 'close') {
@@ -136,6 +173,7 @@ class WhatsAppService extends EventEmitter {
               fs.rmSync(AUTH_DIR, { recursive: true, force: true });
               fs.mkdirSync(AUTH_DIR, { recursive: true });
             } catch {}
+            this.scheduleAuthBackup(true);
             this.store.addLog('warn', 'WhatsApp logged out; cleared auth session.');
           } else if (!this.intentionalDisconnect) {
             this.status = 'disconnected';
@@ -173,10 +211,17 @@ class WhatsAppService extends EventEmitter {
       fs.rmSync(AUTH_DIR, { recursive: true, force: true });
       fs.mkdirSync(AUTH_DIR, { recursive: true });
     } catch {}
+    this.scheduleAuthBackup(true);
     this.emit('status', this.getStatus());
   }
 
   async sendMessageToPhone(phone, text, pdfAttachmentPath = null, pdfFileName = null) {
+    if (this.status === 'connecting') {
+      const start = Date.now();
+      while (this.status === 'connecting' && Date.now() - start < 8000) {
+        await new Promise((r) => setTimeout(r, 400));
+      }
+    }
     if (this.status !== 'connected' || !this.sock) {
       return { ok: false, phone, error: 'WhatsApp not connected' };
     }

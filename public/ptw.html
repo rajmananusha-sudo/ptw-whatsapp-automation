@@ -326,7 +326,7 @@
     function statusPillClass(s) {
       if (!s) return 'st-pending';
       if (s.includes('OK') && !s.includes('NOT_OK')) return 'st-ok';
-      if (s === 'APPROVED' || s === 'APPROVED FOR WORK') return 'st-ok';
+      if (['APPROVED', 'APPROVED FOR WORK', 'AUTHORISED_FOR_WORK'].includes(s)) return 'st-ok';
       if (s.includes('REJECT') || s.includes('NOT_OK') || s === 'NOT OK') return 'st-bad';
       return 'st-pending';
     }
@@ -400,9 +400,9 @@
     function render() {
       const { stage, isStageActive, stageContacts, record } = portalData;
       const stageTitles = {
-        1: 'Stage 1 of 3 — PTW Approver (Approve / Reject)',
-        2: 'Stage 2 of 3 — PTW Authoriser (Verify + 2 Photos)',
-        3: 'Stage 3 of 3 — Auditor / Validator (2 Images + OK / Not OK)'
+        1: 'Stage 1 of 2 (Mandatory) — PTW Approver (Approve / Reject)',
+        2: 'Stage 2 of 2 (Mandatory) — PTW Authoriser (Verify + 2 Photos)',
+        3: 'Stage 3 (Optional Audit) — Auditor / Validator (2 Images + OK / Not OK)'
       };
       document.getElementById('stageBadge').textContent = stageTitles[stage];
       document.getElementById('pageTitle').textContent = `${record.ptwType} — ${record.siteId}`;

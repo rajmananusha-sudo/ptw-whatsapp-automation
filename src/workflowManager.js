@@ -3,11 +3,17 @@ const path = require('path');
 const crypto = require('crypto');
 const chokidar = require('chokidar');
 const { classifyPtwFile, parseSiteMetadata, normalizePhone } = require('./config');
-const { ORIGINALS_DIR, UPLOADS_DIR } = require('./store');
+const { ORIGINALS_DIR, UPLOADS_DIR, WORKING_DIR } = require('./store');
 const { generateStampedPdf, formatDisplayTime } = require('./pdfEngine');
 const { generateExcelReport } = require('./excelEngine');
 const { extractPtwRefFromPdf } = require('./pdfRefExtractor');
-const { pushCloudPdfOverwrite, pushCloudExcel, getCloudSyncUrl } = require('./cloudDriveSync');
+const {
+  pushCloudPdfOverwrite,
+  pushCloudExcel,
+  getCloudSyncUrl,
+  saveCloudAsset,
+  loadCloudAssetToFile
+} = require('./cloudDriveSync');
 
 function computeFileHash(filePath) {
   const buf = fs.readFileSync(filePath);
@@ -368,6 +374,12 @@ class WorkflowManager {
     this.store.saveRecord(record);
     this.store.addLog('info', `Cloud intake ${ptwType} (${ptwRefNumber}) for ${record.siteId}.`);
 
+    saveCloudAsset({
+      assetKey: `orig_${id}.pdf`,
+      localPath: originalLocalPath,
+      mimeType: 'application/pdf'
+    }).catch(() => {});
+
     await this.dispatchStageNotifications(record, 1);
     await this.refreshExcel();
     return { ok: true, record };
@@ -412,14 +424,15 @@ class WorkflowManager {
     }
 
     return [
-      `✅ *PTW AUDIT VALIDATION REQUIRED + 2 PICS (Stage 3/3)*`,
+      `✅ *OPTIONAL PTW AUDIT VALIDATION + 2 PICS (Stage 3)*`,
       `*PTW Ref No:* ${displayRef}`,
       `*Permit Type:* ${record.ptwType}`,
       `*Site:* ${record.siteId} — ${record.siteName}`,
+      `*Status:* Authorised for Work (Mandatory Stage 2 Complete)`,
       `*Stage 1 Approver:* ${record.stage1.actorName} (${record.stage1.actorRole})`,
       `*Stage 2 Authoriser:* ${record.stage2.actorName} (${record.stage2.actorRole}) — ${record.stage2.decision}`,
       ``,
-      `📋 *Separate Auditor Validation Link (Capture 2 Images & OK / Not OK):*`,
+      `📋 *Optional Auditor Validation Link (Capture 2 Images & OK / Not OK):*`,
       link
     ].join('\n');
   }
@@ -565,6 +578,33 @@ class WorkflowManager {
     }
   }
 
+  async ensureLocalAssets(record) {
+    if (!record) return;
+    if (record.originalLocalPath && !fs.existsSync(record.originalLocalPath)) {
+      fs.mkdirSync(path.dirname(record.originalLocalPath), { recursive: true });
+      await loadCloudAssetToFile(`orig_${record.id}.pdf`, record.originalLocalPath);
+    }
+    for (const stg of [2, 3]) {
+      const photos = record[`stage${stg}`]?.photos || [];
+      for (const p of photos) {
+        if (p.localPath && !fs.existsSync(p.localPath) && p.cloudAssetKey) {
+          fs.mkdirSync(path.dirname(p.localPath), { recursive: true });
+          await loadCloudAssetToFile(p.cloudAssetKey, p.localPath);
+        }
+      }
+    }
+    if (
+      record.workingPdfPath &&
+      record.workingPdfPath !== record.originalLocalPath &&
+      !fs.existsSync(record.workingPdfPath) &&
+      record.originalLocalPath &&
+      fs.existsSync(record.originalLocalPath)
+    ) {
+      fs.mkdirSync(WORKING_DIR, { recursive: true });
+      await generateStampedPdf(record);
+    }
+  }
+
   saveUploadedPhotos(ptwId, stage, files) {
     const dir = path.join(UPLOADS_DIR, ptwId, `stage${stage}`);
     fs.mkdirSync(dir, { recursive: true });
@@ -573,8 +613,15 @@ class WorkflowManager {
       const safeName = `stage${stage}_photo${idx + 1}_${Date.now()}${ext}`;
       const dest = path.join(dir, safeName);
       fs.renameSync(file.path, dest);
+      const cloudAssetKey = `photo_${ptwId}_s${stage}_${idx + 1}${ext}`;
+      saveCloudAsset({
+        assetKey: cloudAssetKey,
+        localPath: dest,
+        mimeType: file.mimetype || 'image/jpeg'
+      }).catch(() => {});
       return {
         localPath: dest,
+        cloudAssetKey,
         originalName: file.originalname || safeName,
         mimeType: file.mimetype || 'image/jpeg',
         uploadedAt: new Date().toISOString()
@@ -589,6 +636,7 @@ class WorkflowManager {
     }
 
     const { stage, record } = resolved;
+    await this.ensureLocalAssets(record);
     const now = new Date().toISOString();
     const actorName = String(payload.actorName || '').trim();
     const actorRole = String(payload.actorRole || '').trim();
@@ -672,9 +720,9 @@ class WorkflowManager {
       };
 
       if (decisionRaw === 'APPROVED FOR WORK') {
-        record.overallStatus = 'PENDING_STAGE3';
+        record.overallStatus = 'AUTHORISED_FOR_WORK';
         const s3Token = this.store.createToken(record.id, 3);
-        record.stage3 = { status: 'PENDING', token: s3Token, photos: [], notifications: [] };
+        record.stage3 = { status: 'OPTIONAL_PENDING', token: s3Token, photos: [], notifications: [] };
       } else {
         record.overallStatus = 'STAGE2_REJECTED';
       }
@@ -702,7 +750,7 @@ class WorkflowManager {
     }
 
     if (stage === 3) {
-      if (record.overallStatus !== 'PENDING_STAGE3') {
+      if (!['AUTHORISED_FOR_WORK', 'PENDING_STAGE3'].includes(record.overallStatus)) {
         throw new Error(`Stage 3 is not active (current status: ${record.overallStatus}).`);
       }
       if (!['OK', 'NOT OK'].includes(decisionRaw)) {

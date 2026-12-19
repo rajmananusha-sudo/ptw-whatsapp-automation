@@ -28,13 +28,19 @@ function styleHeaderRow(row, fillHex = '1E3A5F') {
 
 function statusFill(status) {
   const s = String(status || '').toUpperCase();
-  if (s.includes('FINAL_VALIDATED_OK') || s === 'APPROVED' || s === 'APPROVED FOR WORK' || s === 'OK') {
+  if (
+    s.includes('FINAL_VALIDATED_OK') ||
+    s.includes('AUTHORISED_FOR_WORK') ||
+    s === 'APPROVED' ||
+    s === 'APPROVED FOR WORK' ||
+    s === 'OK'
+  ) {
     return 'DCFCE7';
   }
   if (s.includes('REJECT') || s.includes('NOT_OK') || s === 'NOT OK') {
     return 'FEE2E2';
   }
-  if (s.includes('PENDING')) {
+  if (s.includes('PENDING') || s.includes('OPTIONAL')) {
     return 'FEF3C7';
   }
   return 'F3F4F6';
@@ -69,15 +75,18 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
   const total = records.length;
   const pendingS1 = records.filter((r) => r.overallStatus === 'PENDING_STAGE1').length;
   const pendingS2 = records.filter((r) => r.overallStatus === 'PENDING_STAGE2').length;
-  const pendingS3 = records.filter((r) => r.overallStatus === 'PENDING_STAGE3').length;
-  const finalOk = records.filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK').length;
+  const authorisedOnly = records.filter((r) =>
+    ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3'].includes(r.overallStatus)
+  ).length;
+  const auditedOk = records.filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK').length;
+  const totalClearedToWork = authorisedOnly + auditedOk;
   const rejectedHold = records.filter((r) =>
     ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)
   ).length;
 
   const completedDurations = records
-    .filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK' && r.stage3?.timestamp)
-    .map((r) => diffMinutes(r.createdAt, r.stage3.timestamp))
+    .filter((r) => r.stage2?.decision === 'APPROVED FOR WORK' && r.stage2?.timestamp)
+    .map((r) => diffMinutes(r.createdAt, r.stage2.timestamp))
     .filter((m) => m !== null);
   const avgTurnaround =
     completedDurations.length > 0
@@ -91,11 +100,12 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
   const kpiRows = [
     ['Total PTWs Tracked', total, '100%'],
     ['Pending Stage 1 (PTW Approver)', pendingS1, total ? `${Math.round((pendingS1 / total) * 100)}%` : '0%'],
-    ['Pending Stage 2 (PTW Authoriser + 2 Pics)', pendingS2, total ? `${Math.round((pendingS2 / total) * 100)}%` : '0%'],
-    ['Pending Stage 3 (Auditor / Validator + 2 Pics)', pendingS3, total ? `${Math.round((pendingS3 / total) * 100)}%` : '0%'],
-    ['Final Validated (OK to Proceed)', finalOk, total ? `${Math.round((finalOk / total) * 100)}%` : '0%'],
+    ['Pending Stage 2 (PTW Authoriser — Mandatory)', pendingS2, total ? `${Math.round((pendingS2 / total) * 100)}%` : '0%'],
+    ['Authorised for Work (Optional Audit Pending)', authorisedOnly, total ? `${Math.round((authorisedOnly / total) * 100)}%` : '0%'],
+    ['Optional Audit Completed (OK)', auditedOk, total ? `${Math.round((auditedOk / total) * 100)}%` : '0%'],
+    ['Total Cleared for Work (Stage 2+ Authorised)', totalClearedToWork, total ? `${Math.round((totalClearedToWork / total) * 100)}%` : '0%'],
     ['Rejected / Hold (Not OK)', rejectedHold, total ? `${Math.round((rejectedHold / total) * 100)}%` : '0%'],
-    ['Avg Completion Turnaround (Minutes)', avgTurnaround, '-']
+    ['Avg Authorisation Turnaround (Minutes to Stage 2)', avgTurnaround, '-']
   ];
 
   for (const rowData of kpiRows) {
@@ -117,8 +127,8 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
     'Total',
     'Pending S1',
     'Pending S2',
-    'Pending S3',
-    'Validated OK',
+    'Authorised (S2)',
+    'Audited OK (S3)',
     'Rejected / Not OK'
   ]);
   styleHeaderRow(typeHeader, '0F766E');
@@ -131,7 +141,7 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
       subset.length,
       subset.filter((r) => r.overallStatus === 'PENDING_STAGE1').length,
       subset.filter((r) => r.overallStatus === 'PENDING_STAGE2').length,
-      subset.filter((r) => r.overallStatus === 'PENDING_STAGE3').length,
+      subset.filter((r) => ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3'].includes(r.overallStatus)).length,
       subset.filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK').length,
       subset.filter((r) => ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)).length
     ]);
@@ -219,7 +229,12 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
       rec.stage2?.timestamp ? formatDisplayTime(rec.stage2.timestamp) : '-',
       rec.stage2?.photos?.length || 0,
       rec.stage2?.remarks || '-',
-      rec.stage3?.decision || (['STAGE1_REJECTED', 'STAGE2_REJECTED'].includes(rec.overallStatus) ? 'STOPPED' : 'PENDING'),
+      rec.stage3?.decision ||
+        (['STAGE1_REJECTED', 'STAGE2_REJECTED'].includes(rec.overallStatus)
+          ? 'STOPPED'
+          : rec.overallStatus === 'AUTHORISED_FOR_WORK'
+            ? 'OPTIONAL_PENDING'
+            : 'PENDING'),
       rec.stage3?.actorName ? `${rec.stage3.actorName} (${rec.stage3.actorRole || ''})` : '-',
       rec.stage3?.timestamp ? formatDisplayTime(rec.stage3.timestamp) : '-',
       rec.stage3?.photos?.length || 0,

@@ -167,6 +167,8 @@
       <p>Watches <span class="mono" id="hdrDrivePath">G:\My Drive\Civil Checksheet Submissions</span> for <strong>UG-</strong> Excavation, Height &amp; Electrical PTWs</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="btn btn-blue" onclick="copyFieldLink()">📋 Copy Field Team Monitor Link</button>
+      <a class="btn btn-slate" href="/field" target="_blank">👁️ Open Field View</a>
       <button class="btn btn-slate" onclick="scanDriveNow()">🔍 Scan Drive Now</button>
       <a class="btn btn-green" href="/api/excel/download">📊 Download Excel Summary</a>
     </div>
@@ -225,15 +227,30 @@
 
     <!-- Tab 1: Workflows -->
     <div id="tab-workflows" class="card">
-      <h2>
-        <span>Active & Completed PTW Workflows</span>
-        <div style="display:flex;gap:8px;">
+      <h2 style="flex-wrap:wrap;gap:8px;">
+        <span>Active &amp; Completed PTW Workflows (<span id="wfCount">0</span>)</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <input type="date" id="wfFromDate" onchange="renderWorkflows()" title="From Date" />
+          <input type="date" id="wfToDate" onchange="renderWorkflows()" title="To Date" />
+          <button class="btn btn-sm btn-slate" onclick="setWfDatePreset('today')">Today</button>
+          <button class="btn btn-sm btn-slate" onclick="setWfDatePreset('7d')">7D</button>
+          <button class="btn btn-sm btn-slate" onclick="setWfDatePreset('month')">Month</button>
+          <button class="btn btn-sm btn-slate" onclick="setWfDatePreset('all')">All</button>
           <select id="filterType" onchange="renderWorkflows()">
             <option value="">All PTW Types</option>
             <option value="Excavation PTW">Excavation PTW</option>
             <option value="Height PTW">Height PTW</option>
             <option value="Electrical PTW">Electrical PTW</option>
           </select>
+          <select id="filterStatus" onchange="renderWorkflows()">
+            <option value="">All Statuses</option>
+            <option value="PENDING_STAGE1">Pending Stage 1</option>
+            <option value="PENDING_STAGE2">Pending Stage 2</option>
+            <option value="AUTHORISED">Authorised for Work (S2+)</option>
+            <option value="FINAL_VALIDATED_OK">Audited OK (S3)</option>
+            <option value="REJECTED">Rejected / Not OK</option>
+          </select>
+          <input type="text" id="wfSearch" placeholder="Search Ref / Site..." oninput="renderWorkflows()" style="width:165px;" />
         </div>
       </h2>
       <div style="overflow-x:auto;">
@@ -241,11 +258,11 @@
           <thead>
             <tr>
               <th>PTW Ref / Site</th>
-              <th>Type & File</th>
+              <th>Type &amp; File</th>
               <th>Overall Status</th>
               <th>Stage 1 (Approver)</th>
-              <th>Stage 2 (Authoriser + 2 Pics)</th>
-              <th>Stage 3 (Validator + 2 Pics)</th>
+              <th>Stage 2 (Authoriser — Mandatory)</th>
+              <th>Stage 3 (Audit — Optional)</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -312,9 +329,47 @@
 
     function pillForStatus(s) {
       if (!s) return 'pill-info';
-      if (s === 'FINAL_VALIDATED_OK' || s === 'APPROVED' || s === 'APPROVED FOR WORK' || s === 'OK') return 'pill-ok';
+      if (['FINAL_VALIDATED_OK', 'AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'APPROVED', 'APPROVED FOR WORK', 'OK'].includes(s)) return 'pill-ok';
       if (s.includes('REJECT') || s.includes('NOT_OK') || s === 'NOT OK') return 'pill-bad';
+      if (s === 'OPTIONAL_PENDING') return 'pill-info';
       return 'pill-warn';
+    }
+
+    function toLocalYmd(iso) {
+      const d = new Date(iso);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
+    function setWfDatePreset(preset) {
+      const now = new Date();
+      const today = toLocalYmd(now.toISOString());
+      if (preset === 'today') {
+        document.getElementById('wfFromDate').value = today;
+        document.getElementById('wfToDate').value = today;
+      } else if (preset === '7d') {
+        const d7 = new Date(now.getTime() - 6 * 86400000);
+        document.getElementById('wfFromDate').value = toLocalYmd(d7.toISOString());
+        document.getElementById('wfToDate').value = today;
+      } else if (preset === 'month') {
+        const first = new Date(now.getFullYear(), now.getMonth(), 1);
+        document.getElementById('wfFromDate').value = toLocalYmd(first.toISOString());
+        document.getElementById('wfToDate').value = today;
+      } else {
+        document.getElementById('wfFromDate').value = '';
+        document.getElementById('wfToDate').value = '';
+      }
+      renderWorkflows();
+    }
+
+    function copyFieldLink() {
+      const url = (currentStatus && currentStatus.fieldMonitorUrl) || `${window.location.origin}/field`;
+      navigator.clipboard.writeText(url).then(
+        () => alert(`Copied Read-Only Field Team Link:\n${url}`),
+        () => prompt('Copy Read-Only Field Team Link:', url)
+      );
     }
 
     function switchTab(name, btn) {
@@ -386,11 +441,12 @@
 
       // Drive card
       const dPill = document.getElementById('drivePill');
-      dPill.textContent = currentStatus.driveAccessible ? 'CONNECTED' : 'PATH NOT FOUND';
-      dPill.className = 'pill ' + (currentStatus.driveAccessible ? 'pill-ok' : 'pill-bad');
+      const driveReady = currentStatus.driveAccessible || currentStatus.cloudBridgeConfigured;
+      dPill.textContent = currentStatus.cloudBridgeConfigured ? 'CLOUD SYNC LIVE' : (currentStatus.driveAccessible ? 'CONNECTED' : 'PATH NOT FOUND');
+      dPill.className = 'pill ' + (driveReady ? 'pill-ok' : 'pill-bad');
       document.getElementById('driveBody').innerHTML = `
         <div>Excel Report: <span class="mono" style="color:#cbd5e1;">${currentStatus.excelFileName}</span></div>
-        <div style="margin-top:4px;">Auto-overwrites Drive PDFs on Stage 1, 2 & 3 updates.</div>
+        <div style="margin-top:4px;">${currentStatus.cloudBridgeConfigured ? '24x7 Cloud Apps Script Bridge active (continuous history & auth backup).' : 'Auto-overwrites Drive PDFs on Stage 1, 2 & 3 updates.'}</div>
       `;
 
       // KPIs
@@ -399,8 +455,8 @@
         <div class="kpi"><div class="num">${c.total}</div><div class="lbl">Total PTWs</div></div>
         <div class="kpi"><div class="num" style="color:#fcd34d;">${c.pendingStage1}</div><div class="lbl">Pending Approver</div></div>
         <div class="kpi"><div class="num" style="color:#fdba74;">${c.pendingStage2}</div><div class="lbl">Pending Authoriser</div></div>
-        <div class="kpi"><div class="num" style="color:#93c5fd;">${c.pendingStage3}</div><div class="lbl">Pending Validator</div></div>
-        <div class="kpi"><div class="num" style="color:#86efac;">${c.finalOk}</div><div class="lbl">Final OK</div></div>
+        <div class="kpi"><div class="num" style="color:#86efac;">${c.authorised}</div><div class="lbl">Authorised (S2)</div></div>
+        <div class="kpi"><div class="num" style="color:#93c5fd;">${c.finalOk}</div><div class="lbl">Audited OK (S3 Opt.)</div></div>
         <div class="kpi"><div class="num" style="color:#fca5a5;">${c.rejectedOrHold}</div><div class="lbl">Rejected / Hold</div></div>
       `;
 
@@ -414,11 +470,30 @@
     }
 
     function renderWorkflows() {
+      const fromD = document.getElementById('wfFromDate').value;
+      const toD = document.getElementById('wfToDate').value;
       const fType = document.getElementById('filterType').value;
-      const list = fType ? allWorkflows.filter((r) => r.ptwType === fType) : allWorkflows;
+      const fStat = document.getElementById('filterStatus').value;
+      const q = (document.getElementById('wfSearch').value || '').trim().toLowerCase();
+
+      const list = allWorkflows.filter((r) => {
+        const recDay = toLocalYmd(r.createdAt);
+        if (fromD && recDay < fromD) return false;
+        if (toD && recDay > toD) return false;
+        if (fType && r.ptwType !== fType) return false;
+        if (fStat === 'AUTHORISED' && !['AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'FINAL_VALIDATED_OK'].includes(r.overallStatus)) return false;
+        else if (fStat === 'REJECTED' && !['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)) return false;
+        else if (fStat && !['AUTHORISED', 'REJECTED'].includes(fStat) && r.overallStatus !== fStat) return false;
+        if (q) {
+          const hay = `${r.ptwRefNumber || ''} ${r.id} ${r.siteId} ${r.siteName} ${r.fileName}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      document.getElementById('wfCount').textContent = list.length;
       const tbody = document.getElementById('workflowsTbody');
       if (!list.length) {
-        tbody.innerHTML = `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:24px;">No PTW workflows triggered yet. New Excavation / Height / Electrical PTW PDFs saved in Google Drive will appear here automatically (or trigger one from "Existing Drive PTW PDFs").</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:24px;">No PTW workflows match the current date / filter criteria.</td></tr>`;
         return;
       }
 
@@ -426,7 +501,7 @@
         const activeLink =
           r.overallStatus === 'PENDING_STAGE1' ? r.stage1Url :
           r.overallStatus === 'PENDING_STAGE2' ? r.stage2Url :
-          r.overallStatus === 'PENDING_STAGE3' ? r.stage3Url : null;
+          ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3'].includes(r.overallStatus) ? r.stage3Url : null;
 
         return `
           <tr>

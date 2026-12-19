@@ -111,10 +111,10 @@ async function runTest() {
       { path: s2Img2, originalname: 'anchor_point.jpg', mimetype: 'image/jpeg' }
     ]
   );
-  assert.strictEqual(s2Res.overallStatus, 'PENDING_STAGE3');
+  assert.strictEqual(s2Res.overallStatus, 'AUTHORISED_FOR_WORK');
   assert.notStrictEqual(s2Res.stage3.token, s1Res.stage2.token, 'Stage 3 must have a separate link');
   assert.strictEqual(sentMessages.length, 3);
-  assert.strictEqual(sentMessages[2].count, 6, 'Stage 3 should notify 6 Validators');
+  assert.strictEqual(sentMessages[2].count, 6, 'Stage 3 optional audit should notify 6 Validators');
 
   // 4. Stage 3 Validator + 2 photos + OK tab -> final PDF overwritten in Drive & Excel updated
   const s3Img1 = path.join(tmpRoot, 's3_1.jpg');

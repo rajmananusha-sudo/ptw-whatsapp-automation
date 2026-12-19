@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Field Team PTW Monitor (Read-Only)</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #121c2f;
+      --card2: #18253d;
+      --border: #253656;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --blue: #3b82f6;
+      --green: #16a34a;
+      --red: #dc2626;
+      --amber: #d97706;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      background: linear-gradient(135deg, #0f172a, #1e3a5f);
+      padding: 18px 22px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 19px; }
+    header p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+    .readonly-badge {
+      display: inline-block;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: rgba(59, 130, 246, 0.22);
+      border: 1px solid rgba(59, 130, 246, 0.45);
+      color: #93c5fd;
+    }
+    .container { max-width: 1280px; margin: 0 auto; padding: 16px 20px 48px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .kpi .num { font-size: 22px; font-weight: 800; }
+    .kpi .lbl { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 15px;
+      margin-bottom: 14px;
+    }
+    .filter-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: end;
+    }
+    .filter-group { display: flex; flex-direction: column; gap: 4px; }
+    .filter-group label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    input, select {
+      background: var(--card2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12.5px;
+    }
+    .btn {
+      border: none;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #fff;
+      background: var(--blue);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .btn-green { background: var(--green); }
+    .btn-slate { background: #334155; }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .pill-ok { background: rgba(22,163,74,.2); color: #86efac; }
+    .pill-warn { background: rgba(217,119,6,.2); color: #fcd34d; }
+    .pill-bad { background: rgba(220,38,38,.2); color: #fca5a5; }
+    .pill-info { background: rgba(59,130,246,.2); color: #93c5fd; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td {
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; }
+    .step-box { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Field Team PTW Status Monitor</h1>
+      <p>Track PTW Approval (Stage 1) &amp; Authorisation (Stage 2 Mandatory) and download authorised permits. Optional Audit (Stage 3) is tracked when submitted.</p>
+    </div>
+    <span class="readonly-badge">👁️ Read-Only View • No Changes Allowed</span>
+  </header>
+
+  <div class="container">
+    <div class="kpi-grid" id="kpiGrid"></div>
+
+    <div class="card">
+      <div class="filter-bar">
+        <div class="filter-group">
+          <label>From Date</label>
+          <input type="date" id="fromDate" onchange="renderTable()" />
+        </div>
+        <div class="filter-group">
+          <label>To Date</label>
+          <input type="date" id="toDate" onchange="renderTable()" />
+        </div>
+        <div class="filter-group">
+          <label>Quick Date</label>
+          <div style="display:flex;gap:5px;">
+            <button class="btn btn-slate" onclick="setDatePreset('today')">Today</button>
+            <button class="btn btn-slate" onclick="setDatePreset('7d')">7 Days</button>
+            <button class="btn btn-slate" onclick="setDatePreset('month')">Month</button>
+            <button class="btn btn-slate" onclick="setDatePreset('all')">All</button>
+          </div>
+        </div>
+        <div class="filter-group">
+          <label>PTW Type</label>
+          <select id="filterType" onchange="renderTable()">
+            <option value="">All PTW Types</option>
+            <option value="Excavation PTW">Excavation PTW</option>
+            <option value="Height PTW">Height PTW</option>
+            <option value="Electrical PTW">Electrical PTW</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label>Status</label>
+          <select id="filterStatus" onchange="renderTable()">
+            <option value="">All Statuses</option>
+            <option value="CLEARED">Authorised / Cleared for Work</option>
+            <option value="PENDING">Pending Approval / Authorisation</option>
+            <option value="REJECTED">Rejected / Not OK</option>
+          </select>
+        </div>
+        <div class="filter-group" style="flex:1;min-width:190px;">
+          <label>Search PTW Ref / Site</label>
+          <input type="text" id="searchText" placeholder="e.g. IIUL/Height or UG-1000209" oninput="renderTable()" />
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+        <strong style="font-size:15px;">PTW Tracking List (<span id="rowCount">0</span>)</strong>
+        <button class="btn btn-slate" onclick="loadFieldPtws()">🔄 Refresh</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>PTW Reference / Site</th>
+              <th>Type &amp; Date</th>
+              <th>Overall Status</th>
+              <th>Stage 1: Approver</th>
+              <th>Stage 2: Authoriser (Mandatory)</th>
+              <th>Stage 3: Audit (Optional)</th>
+              <th>PDF Report</th>
+            </tr>
+          </thead>
+          <tbody id="fieldTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let allRecords = [];
+
+    function fmtTime(iso) {
+      if (!iso) return '-';
+      return new Date(iso).toLocaleString();
+    }
+
+    function toLocalYmd(iso) {
+      const d = new Date(iso);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
+    function setDatePreset(preset) {
+      const now = new Date();
+      const today = toLocalYmd(now.toISOString());
+      if (preset === 'today') {
+        document.getElementById('fromDate').value = today;
+        document.getElementById('toDate').value = today;
+      } else if (preset === '7d') {
+        const d7 = new Date(now.getTime() - 6 * 86400000);
+        document.getElementById('fromDate').value = toLocalYmd(d7.toISOString());
+        document.getElementById('toDate').value = today;
+      } else if (preset === 'month') {
+        const first = new Date(now.getFullYear(), now.getMonth(), 1);
+        document.getElementById('fromDate').value = toLocalYmd(first.toISOString());
+        document.getElementById('toDate').value = today;
+      } else {
+        document.getElementById('fromDate').value = '';
+        document.getElementById('toDate').value = '';
+      }
+      renderTable();
+    }
+
+    function statusLabel(s) {
+      if (s === 'AUTHORISED_FOR_WORK' || s === 'PENDING_STAGE3') return 'AUTHORISED FOR WORK';
+      if (s === 'FINAL_VALIDATED_OK') return 'AUTHORISED & AUDITED (OK)';
+      return s;
+    }
+
+    function pillForStatus(s) {
+      if (!s) return 'pill-info';
+      if (['AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'FINAL_VALIDATED_OK', 'APPROVED', 'APPROVED FOR WORK', 'OK'].includes(s)) return 'pill-ok';
+      if (s.includes('REJECT') || s.includes('NOT_OK') || s === 'NOT OK') return 'pill-bad';
+      return 'pill-warn';
+    }
+
+    async function loadFieldPtws() {
+      const res = await fetch('/api/field/ptws');
+      allRecords = await res.json();
+      renderTable();
+    }
+
+    function renderTable() {
+      const fromD = document.getElementById('fromDate').value;
+      const toD = document.getElementById('toDate').value;
+      const fType = document.getElementById('filterType').value;
+      const fStat = document.getElementById('filterStatus').value;
+      const q = document.getElementById('searchText').value.trim().toLowerCase();
+
+      const filtered = allRecords.filter((r) => {
+        const recDay = toLocalYmd(r.createdAt);
+        if (fromD && recDay < fromD) return false;
+        if (toD && recDay > toD) return false;
+        if (fType && r.ptwType !== fType) return false;
+        if (fStat === 'CLEARED' && !['AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'FINAL_VALIDATED_OK'].includes(r.overallStatus)) return false;
+        if (fStat === 'PENDING' && !['PENDING_STAGE1', 'PENDING_STAGE2'].includes(r.overallStatus)) return false;
+        if (fStat === 'REJECTED' && !['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)) return false;
+        if (q) {
+          const hay = `${r.ptwRefNumber} ${r.siteId} ${r.siteName} ${r.fileName}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const cleared = filtered.filter((r) => ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'FINAL_VALIDATED_OK'].includes(r.overallStatus)).length;
+      const pendingS1 = filtered.filter((r) => r.overallStatus === 'PENDING_STAGE1').length;
+      const pendingS2 = filtered.filter((r) => r.overallStatus === 'PENDING_STAGE2').length;
+      const rejected = filtered.filter((r) => ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)).length;
+
+      document.getElementById('kpiGrid').innerHTML = `
+        <div class="kpi"><div class="num">${filtered.length}</div><div class="lbl">Filtered PTWs</div></div>
+        <div class="kpi"><div class="num" style="color:#86efac;">${cleared}</div><div class="lbl">Authorised / Cleared</div></div>
+        <div class="kpi"><div class="num" style="color:#fcd34d;">${pendingS1}</div><div class="lbl">Pending Stage 1</div></div>
+        <div class="kpi"><div class="num" style="color:#fdba74;">${pendingS2}</div><div class="lbl">Pending Stage 2</div></div>
+        <div class="kpi"><div class="num" style="color:#fca5a5;">${rejected}</div><div class="lbl">Rejected / Hold</div></div>
+      `;
+
+      document.getElementById('rowCount').textContent = filtered.length;
+      const tbody = document.getElementById('fieldTbody');
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">No PTWs match the selected date / filter criteria.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((r) => {
+        const isCleared = ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'FINAL_VALIDATED_OK'].includes(r.overallStatus);
+        const s3Badge = r.stage3?.decision
+          ? `<span class="pill ${pillForStatus(r.stage3.decision)}">${r.stage3.decision}</span>`
+          : (r.overallStatus === 'AUTHORISED_FOR_WORK' ? `<span class="pill pill-info">OPTIONAL</span>` : `<span class="pill pill-warn">${r.stage3?.status || 'LOCKED'}</span>`);
+
+        return `
+          <tr>
+            <td>
+              <strong class="mono" style="color:#93c5fd;">${r.ptwRefNumber}</strong><br/>
+              <strong>${r.siteId}</strong> — ${r.siteName}<br/>
+              <span style="color:var(--muted);font-size:11px;">${r.country}</span>
+            </td>
+            <td>
+              <span class="pill pill-info">${r.ptwType}</span><br/>
+              <span style="color:var(--muted);font-size:11px;">${fmtTime(r.createdAt)}</span>
+            </td>
+            <td><span class="pill ${pillForStatus(r.overallStatus)}">${statusLabel(r.overallStatus)}</span></td>
+            <td>
+              <div class="step-box">
+                <span class="pill ${pillForStatus(r.stage1?.decision || r.stage1?.status)}">${r.stage1?.decision || r.stage1?.status}</span>
+                <span>${r.stage1?.actorName || '-'}</span>
+                <span style="color:var(--muted);font-size:10.5px;">${fmtTime(r.stage1?.timestamp)}</span>
+              </div>
+            </td>
+            <td>
+              <div class="step-box">
+                <span class="pill ${pillForStatus(r.stage2?.decision || r.stage2?.status)}">${r.stage2?.decision || r.stage2?.status}</span>
+                <span>${r.stage2?.actorName || '-'} (${r.stage2?.photoCount || 0} pics)</span>
+                <span style="color:var(--muted);font-size:10.5px;">${fmtTime(r.stage2?.timestamp)}</span>
+              </div>
+            </td>
+            <td>
+              <div class="step-box">
+                ${s3Badge}
+                <span>${r.stage3?.actorName || '-'}</span>
+                <span style="color:var(--muted);font-size:10.5px;">${fmtTime(r.stage3?.timestamp)}</span>
+              </div>
+            </td>
+            <td>
+              <div style="display:flex;flex-direction:column;gap:5px;">
+                ${isCleared
+                  ? `<a class="btn btn-green" href="/api/field/ptws/${r.id}/pdf?download=1">📥 Download Authorised PDF</a>`
+                  : `<a class="btn btn-slate" href="/api/field/ptws/${r.id}/pdf?download=1">📥 Download Current PDF</a>`}
+                <a class="btn btn-slate" href="/api/field/ptws/${r.id}/pdf" target="_blank">👁️ View PDF</a>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    loadFieldPtws();
+    setInterval(loadFieldPtws, 15000);
+  </script>
+</body>
+</html>
