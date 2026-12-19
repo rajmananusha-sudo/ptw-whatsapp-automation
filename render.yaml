@@ -3,7 +3,7 @@ services:
     name: ptw-whatsapp-automation
     runtime: node
     plan: free
-    healthCheckPath: /api/status
+    healthCheckPath: /healthz
     buildCommand: npm install
     startCommand: npm start
     envVars:

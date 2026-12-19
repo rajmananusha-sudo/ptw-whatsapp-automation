@@ -78,11 +78,12 @@ class WorkflowManager {
 
   async start() {
     if (!fs.existsSync(this.watchDir)) {
-      this.store.addLog('warn', `Google Drive watch folder not found yet: ${this.watchDir}`);
-    } else {
-      await this.performInitialScan();
-      this.startWatcher();
+      this.store.addLog('info', `Local Drive path not present (${this.watchDir}); running in Cloud Bridge mode.`);
+      return;
     }
+
+    await this.performInitialScan();
+    this.startWatcher();
 
     // Periodic fallback scan every 60s in case Google Drive Desktop sync skips FS events
     this.pollTimer = setInterval(() => {

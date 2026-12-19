@@ -2,8 +2,10 @@ const fs = require('fs');
 const zlib = require('zlib');
 const pdfParse = require('pdf-parse');
 const sharp = require('sharp');
+sharp.concurrency(1);
+sharp.cache(false);
 const { PDFDocument, PDFName, PDFRawStream } = require('pdf-lib');
-const Tesseract = require('tesseract.js');
+const { createWorker } = require('tesseract.js');
 
 const PTW_REF_REGEX = /[Il1|]{2}[UZN]L\s*\/\s*[A-Za-z]+\s*\/[\s\S]*?\/\s*[A-Za-z]+\s*\/\s*\d{4}\s*\/\s*\d{1,5}/i;
 
@@ -81,31 +83,36 @@ async function extractPtwRefFromPdf(pdfPath) {
     if (!meta.width || !meta.height) return null;
 
     // Crop left column top metadata block (0.49 excludes right-side "Country: Uganda"; fallback to 0.75 if wider)
-    for (const widthRatio of [0.49, 0.75]) {
-      const cropLeft = 0;
-      const cropTop = Math.round(meta.height * 0.02);
-      const cropWidth = Math.max(100, Math.round(meta.width * widthRatio));
-      const cropHeight = Math.max(100, Math.round(meta.height * 0.30));
+    const worker = await createWorker('eng');
+    try {
+      for (const widthRatio of [0.49, 0.75]) {
+        const cropLeft = 0;
+        const cropTop = Math.round(meta.height * 0.02);
+        const cropWidth = Math.max(100, Math.round(meta.width * widthRatio));
+        const cropHeight = Math.max(100, Math.round(meta.height * 0.30));
 
-      const croppedPng = await sharp(firstImageBytes)
-        .extract({
-          left: cropLeft,
-          top: cropTop,
-          width: Math.min(cropWidth, meta.width),
-          height: Math.min(cropHeight, meta.height - cropTop)
-        })
-        .resize({ width: 1600 })
-        .grayscale()
-        .sharpen()
-        .png()
-        .toBuffer();
+        const croppedPng = await sharp(firstImageBytes)
+          .extract({
+            left: cropLeft,
+            top: cropTop,
+            width: Math.min(cropWidth, meta.width),
+            height: Math.min(cropHeight, meta.height - cropTop)
+          })
+          .resize({ width: 1100 })
+          .grayscale()
+          .sharpen()
+          .png()
+          .toBuffer();
 
-      const ocrResult = await Tesseract.recognize(croppedPng, 'eng');
-      const ocrText = String(ocrResult?.data?.text || '').replace(/\s+/g, ' ').trim();
-      const match = ocrText.match(PTW_REF_REGEX);
-      if (match) {
-        return normalizePtwRefMatch(match[0]);
+        const ocrResult = await worker.recognize(croppedPng);
+        const ocrText = String(ocrResult?.data?.text || '').replace(/\s+/g, ' ').trim();
+        const match = ocrText.match(PTW_REF_REGEX);
+        if (match) {
+          return normalizePtwRefMatch(match[0]);
+        }
       }
+    } finally {
+      await worker.terminate().catch(() => {});
     }
   } catch (err) {
     console.warn('PTW Ref OCR fallback warning:', err.message);

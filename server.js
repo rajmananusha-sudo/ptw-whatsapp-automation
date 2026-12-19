@@ -45,6 +45,11 @@ const workflow = new WorkflowManager({
 // Serve static assets
 app.use('/static', express.static(path.join(__dirname, 'public')));
 
+// Ultra-fast health check for Render (must respond in <5s even under load)
+app.get('/healthz', (req, res) => {
+  res.status(200).type('text/plain').send('ok');
+});
+
 // Admin Dashboard
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
@@ -459,6 +464,14 @@ const server = app.listen(PORT, async () => {
   await store.restoreFromCloudIfEmpty();
   await workflow.start();
   await whatsapp.connect();
+});
+
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled promise rejection:', err);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err);
 });
 
 process.on('SIGINT', () => {

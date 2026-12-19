@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
+sharp.concurrency(1);
+sharp.cache(false);
 const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
 const { ORIGINALS_DIR, WORKING_DIR } = require('./store');
 
