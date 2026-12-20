@@ -69,6 +69,7 @@ class WorkflowManager {
     this.pollTimer = null;
     this.selfWritingPaths = new Set();
     this.processingPaths = new Set();
+    this.processingPtwKeys = new Set();
     this.excelQueue = Promise.resolve();
   }
 
@@ -76,9 +77,40 @@ class WorkflowManager {
     return path.resolve(filePath).toLowerCase();
   }
 
+  normalizePtwKey(ptwRefNumber) {
+    const s = String(ptwRefNumber || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!s || s.startsWith('ptw-')) return null;
+    return s;
+  }
+
+  findExistingByPtwRef(ptwRefNumber) {
+    const ptwKey = this.normalizePtwKey(ptwRefNumber);
+    if (!ptwKey) return null;
+    return (
+      this.store.getAllRecords().find((r) => this.normalizePtwKey(r.ptwRefNumber) === ptwKey) || null
+    );
+  }
+
+  statusRank(status) {
+    switch (status) {
+      case 'FINAL_VALIDATED_OK': return 6;
+      case 'AUTHORISED_FOR_WORK':
+      case 'PENDING_STAGE3': return 5;
+      case 'PENDING_STAGE2': return 4;
+      case 'PENDING_STAGE1': return 3;
+      case 'STAGE3_NOT_OK': return 2;
+      case 'STAGE2_REJECTED':
+      case 'STAGE1_REJECTED': return 1;
+      default: return 0;
+    }
+  }
+
   async start() {
     await this.reextractBadRefs().catch((err) => {
       this.store.addLog('warn', `Ref backfill warning: ${err.message}`);
+    });
+    await this.deduplicateExistingRecords().catch((err) => {
+      this.store.addLog('warn', `Dedup cleanup warning: ${err.message}`);
     });
     if (!fs.existsSync(this.watchDir)) {
       this.store.addLog('info', `Local Drive path not present (${this.watchDir}); running in Cloud Bridge mode.`);
@@ -263,19 +295,227 @@ class WorkflowManager {
 
       const meta = parseSiteMetadata(filePath, this.watchDir);
       const ptwRefNumber = (await extractPtwRefFromPdf(originalLocalPath, meta.fileName)) || id;
+      const ptwKey = this.normalizePtwKey(ptwRefNumber);
+
+      if (ptwKey && this.processingPtwKeys.has(ptwKey)) {
+        try { fs.unlinkSync(originalLocalPath); } catch {}
+        return null;
+      }
+      if (ptwKey) this.processingPtwKeys.add(ptwKey);
+
+      try {
+        const dupRes = await this.handleExistingPtwNumber({
+          ptwRefNumber,
+          tempPdfPath: originalLocalPath,
+          hash,
+          fileName: meta.fileName,
+          drivePath: filePath,
+          driveFileId: null,
+          meta
+        });
+        if (dupRes) {
+          this.store.state.knownFiles[key] = {
+            path: filePath,
+            hash,
+            status: dupRes.updatedExisting ? 'tracked' : 'duplicate_skipped',
+            ptwId: dupRes.record.id,
+            lastSeenAt: new Date().toISOString()
+          };
+          this.store.save();
+          return dupRes.record;
+        }
+
+        const now = new Date().toISOString();
+
+        const record = {
+          id,
+          ptwRefNumber,
+          ptwType,
+          country: meta.country,
+          siteId: meta.siteId,
+          siteName: meta.siteName,
+          fileName: meta.fileName,
+          relativePath: meta.relativePath,
+          drivePath: filePath,
+          driveFileId: null,
+          originalLocalPath,
+          workingPdfPath: originalLocalPath,
+          originalHash: hash,
+          overallStatus: 'PENDING_STAGE1',
+          createdAt: now,
+          updatedAt: now,
+          stage1: { status: 'PENDING', token: null, notifications: [] },
+          stage2: { status: 'LOCKED', token: null, photos: [], notifications: [] },
+          stage3: { status: 'LOCKED', token: null, photos: [], notifications: [] },
+          history: [
+            {
+              time: now,
+              stage: 'Intake',
+              event: 'PDF_DETECTED',
+              actor: 'Drive Watcher',
+              details: `Detected ${ptwType} (${meta.fileName}) | PTW Ref: ${ptwRefNumber}`
+            }
+          ]
+        };
+
+        const s1Token = this.store.createToken(id, 1);
+        record.stage1.token = s1Token;
+
+        this.store.state.knownFiles[key] = {
+          path: filePath,
+          hash,
+          status: 'tracked',
+          ptwId: id,
+          lastSeenAt: now
+        };
+        this.store.saveRecord(record);
+        this.store.addLog('info', `New ${ptwType} queued (${ptwRefNumber}) for ${meta.siteId} (${meta.siteName}).`);
+
+        await this.dispatchStageNotifications(record, 1);
+        await this.refreshExcel();
+        return record;
+      } finally {
+        if (ptwKey) this.processingPtwKeys.delete(ptwKey);
+      }
+    } finally {
+      this.processingPaths.delete(key);
+    }
+  }
+
+  async handleExistingPtwNumber({ ptwRefNumber, tempPdfPath, hash, fileName, drivePath, driveFileId, meta }) {
+    const existing = this.findExistingByPtwRef(ptwRefNumber);
+    if (!existing) return null;
+
+    const isRejected = ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(existing.overallStatus);
+    const isPendingS1 = existing.overallStatus === 'PENDING_STAGE1';
+    const isDifferentPdf = hash && existing.originalHash && hash !== existing.originalHash;
+
+    // Update in-place only if revised PDF arrived for a rejected permit or before Stage 1 acted
+    if ((isRejected || isPendingS1) && isDifferentPdf) {
+      const targetOrig = existing.originalLocalPath || path.join(ORIGINALS_DIR, `${existing.id}.pdf`);
+      fs.mkdirSync(path.dirname(targetOrig), { recursive: true });
+      fs.copyFileSync(tempPdfPath, targetOrig);
+      try { fs.unlinkSync(tempPdfPath); } catch {}
+
+      const now = new Date().toISOString();
+      existing.originalLocalPath = targetOrig;
+      existing.workingPdfPath = targetOrig;
+      existing.originalHash = hash;
+      existing.fileName = fileName || existing.fileName;
+      if (drivePath) existing.drivePath = drivePath;
+      if (driveFileId) existing.driveFileId = driveFileId;
+      if (meta?.siteName) existing.siteName = meta.siteName;
+
+      saveCloudAsset({
+        assetKey: `orig_${existing.id}.pdf`,
+        localPath: targetOrig,
+        mimeType: 'application/pdf'
+      }).catch(() => {});
+
+      if (isRejected) {
+        existing.overallStatus = 'PENDING_STAGE1';
+        const s1Token = this.store.createToken(existing.id, 1);
+        existing.stage1 = { status: 'PENDING', token: s1Token, notifications: [] };
+        existing.stage2 = { status: 'LOCKED', token: null, photos: [], notifications: [] };
+        existing.stage3 = { status: 'LOCKED', token: null, photos: [], notifications: [] };
+        existing.history.push({
+          time: now,
+          stage: 'Intake',
+          event: 'REVISED_PTW_DETECTED',
+          actor: 'System',
+          details: `Replaced previously rejected PTW (${ptwRefNumber}) with latest file: ${fileName}`
+        });
+        this.store.saveRecord(existing);
+        this.store.addLog('info', `Revised PTW (${ptwRefNumber}) replaced rejected record ${existing.id}; re-notifying Stage 1.`);
+        await this.dispatchStageNotifications(existing, 1);
+      } else {
+        existing.history.push({
+          time: now,
+          stage: 'Intake',
+          event: 'UPDATED_PDF_BEFORE_APPROVAL',
+          actor: 'System',
+          details: `Updated PDF in-place for ${ptwRefNumber}: ${fileName}`
+        });
+        this.store.saveRecord(existing);
+        this.store.addLog('info', `Updated Stage 1 PDF in-place for ${ptwRefNumber} (${existing.id}) without duplicate alert.`);
+      }
+
+      await this.refreshExcel();
+      return { updatedExisting: true, record: existing };
+    }
+
+    // Otherwise skip repeated/duplicate PTW Number cleanly
+    try { fs.unlinkSync(tempPdfPath); } catch {}
+    this.store.addLog(
+      'info',
+      `Skipped duplicate PTW (${ptwRefNumber}) — already active/completed as ${existing.id} (${existing.overallStatus}).`
+    );
+    return { skipped: true, duplicate: true, record: existing };
+  }
+
+  async handleCloudIntake({ driveFileId, fileName, country, siteId, siteName, pdfBuffer }) {
+    if (!fileName || !pdfBuffer) {
+      throw new Error('fileName and pdfBuffer are required');
+    }
+    const ptwType = classifyPtwFile(fileName);
+    if (!ptwType) {
+      return { skipped: true, reason: 'Only UG- Excavation, Height, or Electrical PTW PDFs are processed.' };
+    }
+
+    const existingFile = this.store.getAllRecords().find(
+      (r) => (driveFileId && r.driveFileId === driveFileId) || r.fileName === fileName
+    );
+    if (existingFile) {
+      return { duplicate: true, record: existingFile };
+    }
+
+    const hash = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
+    const id = `PTW-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const originalLocalPath = path.join(ORIGINALS_DIR, `${id}.pdf`);
+    fs.writeFileSync(originalLocalPath, pdfBuffer);
+
+    const parsedMeta = parseSiteMetadata(path.join(country || 'Uganda', siteId || 'UG-Unknown', fileName), '');
+    const ptwRefNumber = (await extractPtwRefFromPdf(originalLocalPath, fileName)) || id;
+    const ptwKey = this.normalizePtwKey(ptwRefNumber);
+
+    if (ptwKey && this.processingPtwKeys.has(ptwKey)) {
+      try { fs.unlinkSync(originalLocalPath); } catch {}
+      return { skipped: true, duplicate: true, reason: 'PTW Number currently being processed.' };
+    }
+    if (ptwKey) this.processingPtwKeys.add(ptwKey);
+
+    try {
+      const dupRes = await this.handleExistingPtwNumber({
+        ptwRefNumber,
+        tempPdfPath: originalLocalPath,
+        hash,
+        fileName,
+        drivePath: `gdrive://${driveFileId || fileName}`,
+        driveFileId: driveFileId || null,
+        meta: parsedMeta
+      });
+      if (dupRes) {
+        return {
+          skipped: Boolean(dupRes.skipped),
+          duplicate: Boolean(dupRes.duplicate),
+          updatedExisting: Boolean(dupRes.updatedExisting),
+          record: dupRes.record
+        };
+      }
+
       const now = new Date().toISOString();
 
       const record = {
         id,
         ptwRefNumber,
         ptwType,
-        country: meta.country,
-        siteId: meta.siteId,
-        siteName: meta.siteName,
-        fileName: meta.fileName,
-        relativePath: meta.relativePath,
-        drivePath: filePath,
-        driveFileId: null,
+        country: country || parsedMeta.country || 'Uganda',
+        siteId: siteId || parsedMeta.siteId,
+        siteName: siteName || parsedMeta.siteName,
+        fileName,
+        relativePath: `${country || 'Uganda'}/${siteId || parsedMeta.siteId}/${fileName}`,
+        drivePath: `gdrive://${driveFileId || fileName}`,
+        driveFileId: driveFileId || null,
         originalLocalPath,
         workingPdfPath: originalLocalPath,
         originalHash: hash,
@@ -289,104 +529,30 @@ class WorkflowManager {
           {
             time: now,
             stage: 'Intake',
-            event: 'PDF_DETECTED',
-            actor: 'Drive Watcher',
-            details: `Detected ${ptwType} (${meta.fileName}) | PTW Ref: ${ptwRefNumber}`
+            event: 'CLOUD_PDF_DETECTED',
+            actor: 'Cloud Drive Bridge',
+            details: `Detected ${ptwType} (${fileName}) | PTW Ref: ${ptwRefNumber}`
           }
         ]
       };
 
       const s1Token = this.store.createToken(id, 1);
       record.stage1.token = s1Token;
-
-      this.store.state.knownFiles[key] = {
-        path: filePath,
-        hash,
-        status: 'tracked',
-        ptwId: id,
-        lastSeenAt: now
-      };
       this.store.saveRecord(record);
-      this.store.addLog('info', `New ${ptwType} queued (${id}) for ${meta.siteId} (${meta.siteName}).`);
+      this.store.addLog('info', `Cloud intake ${ptwType} (${ptwRefNumber}) for ${record.siteId}.`);
+
+      saveCloudAsset({
+        assetKey: `orig_${id}.pdf`,
+        localPath: originalLocalPath,
+        mimeType: 'application/pdf'
+      }).catch(() => {});
 
       await this.dispatchStageNotifications(record, 1);
       await this.refreshExcel();
-      return record;
+      return { ok: true, record };
     } finally {
-      this.processingPaths.delete(key);
+      if (ptwKey) this.processingPtwKeys.delete(ptwKey);
     }
-  }
-
-  async handleCloudIntake({ driveFileId, fileName, country, siteId, siteName, pdfBuffer }) {
-    if (!fileName || !pdfBuffer) {
-      throw new Error('fileName and pdfBuffer are required');
-    }
-    const ptwType = classifyPtwFile(fileName);
-    if (!ptwType) {
-      return { skipped: true, reason: 'Only UG- Excavation, Height, or Electrical PTW PDFs are processed.' };
-    }
-
-    const existing = this.store.getAllRecords().find(
-      (r) => (driveFileId && r.driveFileId === driveFileId) || r.fileName === fileName
-    );
-    if (existing) {
-      return { duplicate: true, record: existing };
-    }
-
-    const hash = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
-    const id = `PTW-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-    const originalLocalPath = path.join(ORIGINALS_DIR, `${id}.pdf`);
-    fs.writeFileSync(originalLocalPath, pdfBuffer);
-
-    const parsedMeta = parseSiteMetadata(path.join(country || 'Uganda', siteId || 'UG-Unknown', fileName), '');
-    const ptwRefNumber = (await extractPtwRefFromPdf(originalLocalPath, fileName)) || id;
-    const now = new Date().toISOString();
-
-    const record = {
-      id,
-      ptwRefNumber,
-      ptwType,
-      country: country || parsedMeta.country || 'Uganda',
-      siteId: siteId || parsedMeta.siteId,
-      siteName: siteName || parsedMeta.siteName,
-      fileName,
-      relativePath: `${country || 'Uganda'}/${siteId || parsedMeta.siteId}/${fileName}`,
-      drivePath: `gdrive://${driveFileId || fileName}`,
-      driveFileId: driveFileId || null,
-      originalLocalPath,
-      workingPdfPath: originalLocalPath,
-      originalHash: hash,
-      overallStatus: 'PENDING_STAGE1',
-      createdAt: now,
-      updatedAt: now,
-      stage1: { status: 'PENDING', token: null, notifications: [] },
-      stage2: { status: 'LOCKED', token: null, photos: [], notifications: [] },
-      stage3: { status: 'LOCKED', token: null, photos: [], notifications: [] },
-      history: [
-        {
-          time: now,
-          stage: 'Intake',
-          event: 'CLOUD_PDF_DETECTED',
-          actor: 'Cloud Drive Bridge',
-          details: `Detected ${ptwType} (${fileName}) | PTW Ref: ${ptwRefNumber}`
-        }
-      ]
-    };
-
-    const s1Token = this.store.createToken(id, 1);
-    record.stage1.token = s1Token;
-    this.store.saveRecord(record);
-    this.store.addLog('info', `Cloud intake ${ptwType} (${ptwRefNumber}) for ${record.siteId}.`);
-
-    saveCloudAsset({
-      assetKey: `orig_${id}.pdf`,
-      localPath: originalLocalPath,
-      mimeType: 'application/pdf'
-    }).catch(() => {});
-
-    await this.dispatchStageNotifications(record, 1);
-    await this.refreshExcel();
-    return { ok: true, record };
   }
 
   buildStageUrl(token) {
@@ -844,6 +1010,51 @@ class WorkflowManager {
       await this.refreshExcel();
     }
     return updatedCount;
+  }
+
+  async deduplicateExistingRecords() {
+    const records = this.store.getAllRecords();
+    const groups = new Map();
+    for (const rec of records) {
+      const k = this.normalizePtwKey(rec.ptwRefNumber);
+      if (!k) continue;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(rec);
+    }
+
+    let removedCount = 0;
+    for (const [ptwKey, list] of groups.entries()) {
+      if (list.length <= 1) continue;
+      list.sort((a, b) => {
+        const rDiff = this.statusRank(b.overallStatus) - this.statusRank(a.overallStatus);
+        if (rDiff !== 0) return rDiff;
+        const uDiff = new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt);
+        if (uDiff !== 0) return uDiff;
+        return new Date(b.createdAt) - new Date(a.createdAt);
+      });
+
+      const keeper = list[0];
+      const losers = list.slice(1);
+      for (const loser of losers) {
+        delete this.store.state.records[loser.id];
+        for (const [tok, info] of Object.entries(this.store.state.tokens || {})) {
+          if (info && info.ptwId === loser.id) {
+            delete this.store.state.tokens[tok];
+          }
+        }
+        removedCount++;
+        this.store.addLog(
+          'info',
+          `Deduplicated ${ptwKey}: kept latest/progressed ${keeper.id} (${keeper.overallStatus}), removed duplicate ${loser.id} (${loser.overallStatus}).`
+        );
+      }
+    }
+
+    if (removedCount > 0) {
+      this.store.save();
+      await this.refreshExcel();
+    }
+    return removedCount;
   }
 
   refreshExcel() {

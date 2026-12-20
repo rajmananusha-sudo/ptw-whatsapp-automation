@@ -276,6 +276,11 @@ app.post('/api/ptws/reextract-refs', async (req, res) => {
   res.json({ ok: true, updatedCount });
 });
 
+app.post('/api/ptws/deduplicate', async (req, res) => {
+  const removedCount = await workflow.deduplicateExistingRecords();
+  res.json({ ok: true, removedCount });
+});
+
 app.post('/api/ptws/:id/resend', async (req, res) => {
   const rec = store.getRecord(req.params.id);
   if (!rec) return res.status(404).json({ error: 'PTW not found' });

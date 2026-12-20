@@ -139,6 +139,18 @@ async function runTest() {
   assert.strictEqual(s3Res.overallStatus, 'FINAL_VALIDATED_OK');
   assert.strictEqual(sentMessages.length, 3, 'Only 3 action-stage broadcasts should occur (no extra broadcast on completion)');
 
+  // 5. Duplicate PTW Number intake must be skipped (no new workflow, no WhatsApp message)
+  const dupRes = await workflow.handleCloudIntake({
+    driveFileId: 'dup-file-id-123',
+    fileName: 'UG-999999_TEST SITE_Height Work Permit (For Group Working Only) (1).pdf',
+    country: 'Uganda',
+    siteId: 'UG-999999',
+    pdfBuffer: sampleBytes
+  });
+  assert.strictEqual(dupRes.skipped, true, 'Duplicate PTW Number should be skipped');
+  assert.strictEqual(dupRes.record.id, rec.id, 'Duplicate should resolve to existing record');
+  assert.strictEqual(sentMessages.length, 3, 'Duplicate PTW Number must not send WhatsApp');
+
   // Verify final Drive PDF was overwritten and has >1 page (original + certificate page)
   const finalDrivePdf = await PDFDocument.load(fs.readFileSync(pdfDrivePath));
   assert(finalDrivePdf.getPageCount() >= 2, 'Overwritten Drive PDF should include approval & photo record page');
