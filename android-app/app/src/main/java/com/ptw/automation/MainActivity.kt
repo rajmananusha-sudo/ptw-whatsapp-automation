@@ -95,9 +95,9 @@ class MainActivity : AppCompatActivity() {
 
         if (BuildConfig.FIELD_LOCKED) {
             btnChangeServer.visibility = View.GONE
-            serverLabel.text = "PTW Field Monitor (Read-Only)"
+            serverLabel.text = "Indus Africa PTW — Field Monitor"
         } else {
-            serverLabel.text = "PTW Admin Studio"
+            serverLabel.text = "Indus Africa PTW — Admin"
             btnChangeServer.setOnClickListener { promptServerUrl() }
         }
 

@@ -44,21 +44,21 @@ jobs:
 
       - name: Copy APKs to friendly filenames
         run: |
-          cp app/build/outputs/apk/admin/debug/app-admin-debug.apk PTW-Admin.apk
-          cp app/build/outputs/apk/field/debug/app-field-debug.apk PTW-Field.apk
+          cp app/build/outputs/apk/admin/debug/app-admin-debug.apk Indus-Africa-PTW-Admin.apk
+          cp app/build/outputs/apk/field/debug/app-field-debug.apk Indus-Africa-PTW-Field.apk
 
-      - name: Upload PTW-Admin.apk Artifact
+      - name: Upload Indus-Africa-PTW-Admin.apk Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PTW-Admin-APK
-          path: android-app/PTW-Admin.apk
+          name: Indus-Africa-PTW-Admin-APK
+          path: android-app/Indus-Africa-PTW-Admin.apk
           retention-days: 90
 
-      - name: Upload PTW-Field.apk Artifact
+      - name: Upload Indus-Africa-PTW-Field.apk Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PTW-Field-APK
-          path: android-app/PTW-Field.apk
+          name: Indus-Africa-PTW-Field-APK
+          path: android-app/Indus-Africa-PTW-Field.apk
           retention-days: 90
 
       - name: Publish Direct Download Release (latest-apk)
@@ -66,9 +66,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view latest-apk >/dev/null 2>&1; then
-            gh release upload latest-apk PTW-Admin.apk PTW-Field.apk --clobber
+            gh release upload latest-apk Indus-Africa-PTW-Admin.apk Indus-Africa-PTW-Field.apk --clobber
           else
-            gh release create latest-apk PTW-Admin.apk PTW-Field.apk \
-              --title "PTW Automation Android APKs (Admin & Field)" \
-              --notes "Direct mobile APK downloads for PTW Admin and PTW Field Monitor (Read-Only)."
+            gh release create latest-apk Indus-Africa-PTW-Admin.apk Indus-Africa-PTW-Field.apk \
+              --title "Indus Africa PTW Android APKs (Admin & Field)" \
+              --notes "Direct mobile APK downloads for Indus Africa PTW Admin and Indus Africa PTW Field Monitor (Read-Only)."
           fi

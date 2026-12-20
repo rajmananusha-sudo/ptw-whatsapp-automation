@@ -70,12 +70,20 @@ const APK_RELEASE_BASE =
   process.env.APK_RELEASE_BASE ||
   'https://github.com/rajmananusha-sudo/ptw-whatsapp-automation/releases/download/latest-apk';
 
+app.get('/download/Indus-Africa-PTW-Admin.apk', (req, res) => {
+  res.redirect(302, `${APK_RELEASE_BASE}/Indus-Africa-PTW-Admin.apk`);
+});
+
+app.get('/download/Indus-Africa-PTW-Field.apk', (req, res) => {
+  res.redirect(302, `${APK_RELEASE_BASE}/Indus-Africa-PTW-Field.apk`);
+});
+
 app.get('/download/PTW-Admin.apk', (req, res) => {
-  res.redirect(302, `${APK_RELEASE_BASE}/PTW-Admin.apk`);
+  res.redirect(302, `${APK_RELEASE_BASE}/Indus-Africa-PTW-Admin.apk`);
 });
 
 app.get('/download/PTW-Field.apk', (req, res) => {
-  res.redirect(302, `${APK_RELEASE_BASE}/PTW-Field.apk`);
+  res.redirect(302, `${APK_RELEASE_BASE}/Indus-Africa-PTW-Field.apk`);
 });
 
 // ========================
