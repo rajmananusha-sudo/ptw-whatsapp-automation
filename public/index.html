@@ -69,9 +69,33 @@
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 12px;
+      text-align: left;
+      color: var(--text);
+      transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .kpi-btn { cursor: pointer; font-family: inherit; }
+    .kpi-btn:hover { border-color: var(--blue); transform: translateY(-1px); }
+    .kpi-active {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+      background: #16233b;
     }
     .kpi .num { font-size: 24px; font-weight: 800; }
-    .kpi .lbl { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+    .kpi .lbl { font-size: 12px; font-weight: 700; color: #e2e8f0; margin-top: 3px; }
+    .kpi-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+    .common-filter-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 14px;
+      margin-bottom: 12px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: end;
+    }
+    .filter-grp { display: flex; flex-direction: column; gap: 3px; }
+    .filter-grp label { font-size: 10.5px; color: var(--muted); text-transform: uppercase; font-weight: 700; }
     .btn {
       border: none;
       border-radius: 9px;
@@ -216,42 +240,66 @@
       </div>
     </div>
 
+    <!-- Common Filter Bar (drives both KPI Dashboard and PTW Details Table) -->
+    <div class="common-filter-card">
+      <div class="filter-grp">
+        <label>Quick Date</label>
+        <div style="display:flex;gap:5px;">
+          <button class="btn btn-sm btn-slate" onclick="setCommonDatePreset('today')">Today</button>
+          <button class="btn btn-sm btn-slate" onclick="setCommonDatePreset('7d')">7D</button>
+          <button class="btn btn-sm btn-slate" onclick="setCommonDatePreset('month')">Month</button>
+          <button class="btn btn-sm btn-slate" onclick="setCommonDatePreset('all')">All</button>
+        </div>
+      </div>
+      <div class="filter-grp">
+        <label>From Date</label>
+        <input type="date" id="wfFromDate" onchange="applyCommonFilters()" />
+      </div>
+      <div class="filter-grp">
+        <label>To Date</label>
+        <input type="date" id="wfToDate" onchange="applyCommonFilters()" />
+      </div>
+      <div class="filter-grp">
+        <label>PTW Type</label>
+        <select id="filterType" onchange="applyCommonFilters()">
+          <option value="">All PTW Types</option>
+          <option value="Excavation PTW">Excavation PTW</option>
+          <option value="Height PTW">Height PTW</option>
+          <option value="Electrical PTW">Electrical PTW</option>
+        </select>
+      </div>
+      <div class="filter-grp">
+        <label>Status</label>
+        <select id="filterStatus" onchange="applyCommonFilters()">
+          <option value="">All Statuses</option>
+          <option value="PENDING_STAGE1">Pending Approver</option>
+          <option value="PENDING_STAGE2">Pending Authoriser</option>
+          <option value="AUTHORISED">Total Authorised</option>
+          <option value="FINAL_VALIDATED_OK">Audited OK</option>
+          <option value="REJECTED">Rejected / Hold</option>
+        </select>
+      </div>
+      <div class="filter-grp" style="flex:1;min-width:170px;">
+        <label>Search PTW Ref / Site</label>
+        <input type="text" id="wfSearch" placeholder="Search Ref / Site..." oninput="applyCommonFilters()" />
+      </div>
+      <button class="btn btn-sm btn-slate" onclick="resetCommonFilters()">Reset</button>
+    </div>
+
     <div class="kpi-grid" id="kpiGrid"></div>
 
     <div class="tabs">
-      <button class="tab-btn active" onclick="switchTab('workflows', this)">📋 PTW Workflows</button>
-      <button class="tab-btn" onclick="switchTab('drive', this)">📁 Existing Drive PTW PDFs</button>
-      <button class="tab-btn" onclick="switchTab('contacts', this)">👥 WhatsApp Role Groups</button>
-      <button class="tab-btn" onclick="switchTab('logs', this)">📜 Activity Logs</button>
+      <button id="tabBtn-workflows" class="tab-btn active" onclick="switchTab('workflows', this)">📋 PTW Workflows</button>
+      <button id="tabBtn-drive" class="tab-btn" onclick="switchTab('drive', this)">📁 Existing Drive PTW PDFs</button>
+      <button id="tabBtn-contacts" class="tab-btn" onclick="switchTab('contacts', this)">👥 WhatsApp Role Groups</button>
+      <button id="tabBtn-logs" class="tab-btn" onclick="switchTab('logs', this)">📜 Activity Logs</button>
     </div>
 
     <!-- Tab 1: Workflows -->
     <div id="tab-workflows" class="card">
       <h2 style="flex-wrap:wrap;gap:8px;">
         <span>Active &amp; Completed PTW Workflows (<span id="wfCount">0</span>)</span>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-          <input type="date" id="wfFromDate" onchange="renderWorkflows()" title="From Date" />
-          <input type="date" id="wfToDate" onchange="renderWorkflows()" title="To Date" />
-          <button class="btn btn-sm btn-slate" onclick="setWfDatePreset('today')">Today</button>
-          <button class="btn btn-sm btn-slate" onclick="setWfDatePreset('7d')">7D</button>
-          <button class="btn btn-sm btn-slate" onclick="setWfDatePreset('month')">Month</button>
-          <button class="btn btn-sm btn-slate" onclick="setWfDatePreset('all')">All</button>
-          <select id="filterType" onchange="renderWorkflows()">
-            <option value="">All PTW Types</option>
-            <option value="Excavation PTW">Excavation PTW</option>
-            <option value="Height PTW">Height PTW</option>
-            <option value="Electrical PTW">Electrical PTW</option>
-          </select>
-          <select id="filterStatus" onchange="renderWorkflows()">
-            <option value="">All Statuses</option>
-            <option value="PENDING_STAGE1">Pending Stage 1</option>
-            <option value="PENDING_STAGE2">Pending Stage 2</option>
-            <option value="AUTHORISED">Authorised for Work (S2+)</option>
-            <option value="FINAL_VALIDATED_OK">Audited OK (S3)</option>
-            <option value="REJECTED">Rejected / Not OK</option>
-          </select>
-          <input type="text" id="wfSearch" placeholder="Search Ref / Site..." oninput="renderWorkflows()" style="width:165px;" />
-        </div>
+        <span id="wfActiveFilterNote" style="font-size:12px;color:#93c5fd;font-weight:600;"></span>
       </h2>
       <div style="overflow-x:auto;">
         <table>
@@ -316,52 +364,57 @@
     </div>
   </div>
 
+  <script src="/static/ptw-common.js"></script>
   <script>
     let currentStatus = null;
     let allWorkflows = [];
     let contactsData = null;
     let isRefreshing = false;
 
-    function fmtTime(iso) {
-      if (!iso) return '-';
-      return new Date(iso).toLocaleString();
+    const fmtTime = PTWCommon.fmtTime;
+    const pillForStatus = PTWCommon.pillForStatus;
+
+    function getCommonFilterState() {
+      return {
+        fromDate: document.getElementById('wfFromDate').value,
+        toDate: document.getElementById('wfToDate').value,
+        ptwType: document.getElementById('filterType').value,
+        status: document.getElementById('filterStatus').value,
+        search: document.getElementById('wfSearch').value
+      };
     }
 
-    function pillForStatus(s) {
-      if (!s) return 'pill-info';
-      if (['FINAL_VALIDATED_OK', 'AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'APPROVED', 'APPROVED FOR WORK', 'OK'].includes(s)) return 'pill-ok';
-      if (s.includes('REJECT') || s.includes('NOT_OK') || s === 'NOT OK') return 'pill-bad';
-      if (s === 'OPTIONAL_PENDING') return 'pill-info';
-      return 'pill-warn';
+    function setCommonDatePreset(preset) {
+      PTWCommon.applyDatePreset(
+        preset,
+        document.getElementById('wfFromDate'),
+        document.getElementById('wfToDate')
+      );
+      applyCommonFilters();
     }
 
-    function toLocalYmd(iso) {
-      const d = new Date(iso);
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
+    function resetCommonFilters() {
+      document.getElementById('wfFromDate').value = '';
+      document.getElementById('wfToDate').value = '';
+      document.getElementById('filterType').value = '';
+      document.getElementById('filterStatus').value = '';
+      document.getElementById('wfSearch').value = '';
+      applyCommonFilters();
     }
 
-    function setWfDatePreset(preset) {
-      const now = new Date();
-      const today = toLocalYmd(now.toISOString());
-      if (preset === 'today') {
-        document.getElementById('wfFromDate').value = today;
-        document.getElementById('wfToDate').value = today;
-      } else if (preset === '7d') {
-        const d7 = new Date(now.getTime() - 6 * 86400000);
-        document.getElementById('wfFromDate').value = toLocalYmd(d7.toISOString());
-        document.getElementById('wfToDate').value = today;
-      } else if (preset === 'month') {
-        const first = new Date(now.getFullYear(), now.getMonth(), 1);
-        document.getElementById('wfFromDate').value = toLocalYmd(first.toISOString());
-        document.getElementById('wfToDate').value = today;
-      } else {
-        document.getElementById('wfFromDate').value = '';
-        document.getElementById('wfToDate').value = '';
-      }
-      renderWorkflows();
+    function selectKpiFilter(statusKey) {
+      document.getElementById('filterStatus').value = statusKey;
+      switchTab('workflows', document.getElementById('tabBtn-workflows'));
+      applyCommonFilters();
+      document.getElementById('tab-workflows').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function applyCommonFilters() {
+      const f = getCommonFilterState();
+      const baseList = PTWCommon.filterBaseRecords(allWorkflows, f);
+      const counts = PTWCommon.computeKpiCounts(baseList);
+      PTWCommon.renderKpiGrid(document.getElementById('kpiGrid'), counts, f.status, 'selectKpiFilter');
+      renderWorkflows(baseList, f);
     }
 
     function copyFieldLink() {
@@ -449,18 +502,7 @@
         <div style="margin-top:4px;">${currentStatus.cloudBridgeConfigured ? '24x7 Cloud Apps Script Bridge active (continuous history & auth backup).' : 'Auto-overwrites Drive PDFs on Stage 1, 2 & 3 updates.'}</div>
       `;
 
-      // KPIs
-      const c = currentStatus.counts;
-      document.getElementById('kpiGrid').innerHTML = `
-        <div class="kpi"><div class="num">${c.total}</div><div class="lbl">Total PTWs</div></div>
-        <div class="kpi"><div class="num" style="color:#fcd34d;">${c.pendingStage1}</div><div class="lbl">Pending Approver</div></div>
-        <div class="kpi"><div class="num" style="color:#fdba74;">${c.pendingStage2}</div><div class="lbl">Pending Authoriser</div></div>
-        <div class="kpi"><div class="num" style="color:#86efac;">${c.authorised}</div><div class="lbl">Authorised (S2)</div></div>
-        <div class="kpi"><div class="num" style="color:#93c5fd;">${c.finalOk}</div><div class="lbl">Audited OK (S3 Opt.)</div></div>
-        <div class="kpi"><div class="num" style="color:#fca5a5;">${c.rejectedOrHold}</div><div class="lbl">Rejected / Hold</div></div>
-      `;
-
-      renderWorkflows();
+      applyCommonFilters();
       renderLogs();
       } catch (err) {
         console.error('Status refresh error:', err);
@@ -469,27 +511,18 @@
       }
     }
 
-    function renderWorkflows() {
-      const fromD = document.getElementById('wfFromDate').value;
-      const toD = document.getElementById('wfToDate').value;
-      const fType = document.getElementById('filterType').value;
-      const fStat = document.getElementById('filterStatus').value;
-      const q = (document.getElementById('wfSearch').value || '').trim().toLowerCase();
+    function renderWorkflows(preFilteredBase, filterState) {
+      const f = filterState || getCommonFilterState();
+      const baseList = preFilteredBase || PTWCommon.filterBaseRecords(allWorkflows, f);
+      const list = baseList.filter((r) => PTWCommon.matchesStatusFilter(r, f.status));
 
-      const list = allWorkflows.filter((r) => {
-        const recDay = toLocalYmd(r.createdAt);
-        if (fromD && recDay < fromD) return false;
-        if (toD && recDay > toD) return false;
-        if (fType && r.ptwType !== fType) return false;
-        if (fStat === 'AUTHORISED' && !['AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'FINAL_VALIDATED_OK'].includes(r.overallStatus)) return false;
-        else if (fStat === 'REJECTED' && !['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)) return false;
-        else if (fStat && !['AUTHORISED', 'REJECTED'].includes(fStat) && r.overallStatus !== fStat) return false;
-        if (q) {
-          const hay = `${r.ptwRefNumber || ''} ${r.id} ${r.siteId} ${r.siteName} ${r.fileName}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
+      const noteEl = document.getElementById('wfActiveFilterNote');
+      const parts = [];
+      if (f.fromDate || f.toDate) parts.push(`Date: ${f.fromDate || '...'} to ${f.toDate || '...'}`);
+      if (f.status) parts.push(`Status: ${f.status}`);
+      if (f.ptwType) parts.push(`Type: ${f.ptwType}`);
+      noteEl.textContent = parts.length ? `Filtered (${parts.join(' • ')})` : 'Showing all records';
+
       document.getElementById('wfCount').textContent = list.length;
       const tbody = document.getElementById('workflowsTbody');
       if (!list.length) {

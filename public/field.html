@@ -46,22 +46,34 @@
       border: 1px solid rgba(59, 130, 246, 0.45);
       color: #93c5fd;
     }
-    .container { max-width: 1280px; margin: 0 auto; padding: 16px 20px 48px; }
+    .container { max-width: 1320px; margin: 0 auto; padding: 16px 20px 48px; }
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: 10px;
       margin-bottom: 14px;
     }
-    @media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 1000px) { .kpi-grid { grid-template-columns: repeat(3, 1fr); } }
+    @media (max-width: 600px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
     .kpi {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 12px;
+      text-align: left;
+      color: var(--text);
+      transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     }
-    .kpi .num { font-size: 22px; font-weight: 800; }
-    .kpi .lbl { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+    .kpi-btn { cursor: pointer; font-family: inherit; }
+    .kpi-btn:hover { border-color: var(--blue); transform: translateY(-1px); }
+    .kpi-active {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+      background: #16233b;
+    }
+    .kpi .num { font-size: 24px; font-weight: 800; }
+    .kpi .lbl { font-size: 12px; font-weight: 700; color: #e2e8f0; margin-top: 3px; }
+    .kpi-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -69,20 +81,25 @@
       padding: 15px;
       margin-bottom: 14px;
     }
-    .filter-bar {
+    .common-filter-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 14px;
+      margin-bottom: 12px;
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
       align-items: end;
     }
-    .filter-group { display: flex; flex-direction: column; gap: 4px; }
-    .filter-group label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .filter-grp { display: flex; flex-direction: column; gap: 3px; }
+    .filter-grp label { font-size: 10.5px; color: var(--muted); text-transform: uppercase; font-weight: 700; }
     input, select {
       background: var(--card2);
       border: 1px solid var(--border);
       color: var(--text);
       border-radius: 8px;
-      padding: 8px 10px;
+      padding: 7px 10px;
       font-size: 12.5px;
     }
     .btn {
@@ -99,6 +116,7 @@
       align-items: center;
       gap: 5px;
     }
+    .btn-sm { padding: 6px 10px; font-size: 11.5px; }
     .btn-green { background: var(--green); }
     .btn-slate { background: #334155; }
     .pill {
@@ -134,56 +152,61 @@
   </header>
 
   <div class="container">
-    <div class="kpi-grid" id="kpiGrid"></div>
-
-    <div class="card">
-      <div class="filter-bar">
-        <div class="filter-group">
-          <label>From Date</label>
-          <input type="date" id="fromDate" onchange="renderTable()" />
-        </div>
-        <div class="filter-group">
-          <label>To Date</label>
-          <input type="date" id="toDate" onchange="renderTable()" />
-        </div>
-        <div class="filter-group">
-          <label>Quick Date</label>
-          <div style="display:flex;gap:5px;">
-            <button class="btn btn-slate" onclick="setDatePreset('today')">Today</button>
-            <button class="btn btn-slate" onclick="setDatePreset('7d')">7 Days</button>
-            <button class="btn btn-slate" onclick="setDatePreset('month')">Month</button>
-            <button class="btn btn-slate" onclick="setDatePreset('all')">All</button>
-          </div>
-        </div>
-        <div class="filter-group">
-          <label>PTW Type</label>
-          <select id="filterType" onchange="renderTable()">
-            <option value="">All PTW Types</option>
-            <option value="Excavation PTW">Excavation PTW</option>
-            <option value="Height PTW">Height PTW</option>
-            <option value="Electrical PTW">Electrical PTW</option>
-          </select>
-        </div>
-        <div class="filter-group">
-          <label>Status</label>
-          <select id="filterStatus" onchange="renderTable()">
-            <option value="">All Statuses</option>
-            <option value="CLEARED">Authorised / Cleared for Work</option>
-            <option value="PENDING">Pending Approval / Authorisation</option>
-            <option value="REJECTED">Rejected / Not OK</option>
-          </select>
-        </div>
-        <div class="filter-group" style="flex:1;min-width:190px;">
-          <label>Search PTW Ref / Site</label>
-          <input type="text" id="searchText" placeholder="e.g. IIUL/Height or UG-1000209" oninput="renderTable()" />
+    <!-- Common Filter Bar (drives both KPI Dashboard and PTW Tracking Table) -->
+    <div class="common-filter-card">
+      <div class="filter-grp">
+        <label>Quick Date</label>
+        <div style="display:flex;gap:5px;">
+          <button class="btn btn-sm btn-slate" onclick="setCommonDatePreset('today')">Today</button>
+          <button class="btn btn-sm btn-slate" onclick="setCommonDatePreset('7d')">7D</button>
+          <button class="btn btn-sm btn-slate" onclick="setCommonDatePreset('month')">Month</button>
+          <button class="btn btn-sm btn-slate" onclick="setCommonDatePreset('all')">All</button>
         </div>
       </div>
+      <div class="filter-grp">
+        <label>From Date</label>
+        <input type="date" id="fromDate" onchange="applyCommonFilters()" />
+      </div>
+      <div class="filter-grp">
+        <label>To Date</label>
+        <input type="date" id="toDate" onchange="applyCommonFilters()" />
+      </div>
+      <div class="filter-grp">
+        <label>PTW Type</label>
+        <select id="filterType" onchange="applyCommonFilters()">
+          <option value="">All PTW Types</option>
+          <option value="Excavation PTW">Excavation PTW</option>
+          <option value="Height PTW">Height PTW</option>
+          <option value="Electrical PTW">Electrical PTW</option>
+        </select>
+      </div>
+      <div class="filter-grp">
+        <label>Status</label>
+        <select id="filterStatus" onchange="applyCommonFilters()">
+          <option value="">All Statuses</option>
+          <option value="PENDING_STAGE1">Pending Approver</option>
+          <option value="PENDING_STAGE2">Pending Authoriser</option>
+          <option value="AUTHORISED">Total Authorised</option>
+          <option value="FINAL_VALIDATED_OK">Audited OK</option>
+          <option value="REJECTED">Rejected / Hold</option>
+        </select>
+      </div>
+      <div class="filter-grp" style="flex:1;min-width:180px;">
+        <label>Search PTW Ref / Site</label>
+        <input type="text" id="searchText" placeholder="e.g. IIUL/Height or UG-1000209" oninput="applyCommonFilters()" />
+      </div>
+      <button class="btn btn-sm btn-slate" onclick="resetCommonFilters()">Reset</button>
     </div>
 
-    <div class="card">
+    <div class="kpi-grid" id="kpiGrid"></div>
+
+    <div class="card" id="fieldTableCard">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
-        <strong style="font-size:15px;">PTW Tracking List (<span id="rowCount">0</span>)</strong>
-        <button class="btn btn-slate" onclick="loadFieldPtws()">🔄 Refresh</button>
+        <div>
+          <strong style="font-size:15px;">PTW Tracking List (<span id="rowCount">0</span>)</strong>
+          <span id="activeFilterNote" style="font-size:12px;color:#93c5fd;margin-left:8px;"></span>
+        </div>
+        <button class="btn btn-sm btn-slate" onclick="loadFieldPtws()">🔄 Refresh</button>
       </div>
       <div style="overflow-x:auto;">
         <table>
@@ -204,96 +227,69 @@
     </div>
   </div>
 
+  <script src="/static/ptw-common.js"></script>
   <script>
     let allRecords = [];
+    const fmtTime = PTWCommon.fmtTime;
+    const pillForStatus = PTWCommon.pillForStatus;
 
-    function fmtTime(iso) {
-      if (!iso) return '-';
-      return new Date(iso).toLocaleString();
+    function getCommonFilterState() {
+      return {
+        fromDate: document.getElementById('fromDate').value,
+        toDate: document.getElementById('toDate').value,
+        ptwType: document.getElementById('filterType').value,
+        status: document.getElementById('filterStatus').value,
+        search: document.getElementById('searchText').value
+      };
     }
 
-    function toLocalYmd(iso) {
-      const d = new Date(iso);
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
+    function setCommonDatePreset(preset) {
+      PTWCommon.applyDatePreset(
+        preset,
+        document.getElementById('fromDate'),
+        document.getElementById('toDate')
+      );
+      applyCommonFilters();
     }
 
-    function setDatePreset(preset) {
-      const now = new Date();
-      const today = toLocalYmd(now.toISOString());
-      if (preset === 'today') {
-        document.getElementById('fromDate').value = today;
-        document.getElementById('toDate').value = today;
-      } else if (preset === '7d') {
-        const d7 = new Date(now.getTime() - 6 * 86400000);
-        document.getElementById('fromDate').value = toLocalYmd(d7.toISOString());
-        document.getElementById('toDate').value = today;
-      } else if (preset === 'month') {
-        const first = new Date(now.getFullYear(), now.getMonth(), 1);
-        document.getElementById('fromDate').value = toLocalYmd(first.toISOString());
-        document.getElementById('toDate').value = today;
-      } else {
-        document.getElementById('fromDate').value = '';
-        document.getElementById('toDate').value = '';
-      }
-      renderTable();
+    function resetCommonFilters() {
+      document.getElementById('fromDate').value = '';
+      document.getElementById('toDate').value = '';
+      document.getElementById('filterType').value = '';
+      document.getElementById('filterStatus').value = '';
+      document.getElementById('searchText').value = '';
+      applyCommonFilters();
     }
 
-    function statusLabel(s) {
-      if (s === 'AUTHORISED_FOR_WORK' || s === 'PENDING_STAGE3') return 'AUTHORISED FOR WORK';
-      if (s === 'FINAL_VALIDATED_OK') return 'AUTHORISED & AUDITED (OK)';
-      return s;
-    }
-
-    function pillForStatus(s) {
-      if (!s) return 'pill-info';
-      if (['AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'FINAL_VALIDATED_OK', 'APPROVED', 'APPROVED FOR WORK', 'OK'].includes(s)) return 'pill-ok';
-      if (s.includes('REJECT') || s.includes('NOT_OK') || s === 'NOT OK') return 'pill-bad';
-      return 'pill-warn';
+    function selectKpiFilter(statusKey) {
+      document.getElementById('filterStatus').value = statusKey;
+      applyCommonFilters();
+      document.getElementById('fieldTableCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     async function loadFieldPtws() {
       const res = await fetch('/api/field/ptws');
       allRecords = await res.json();
-      renderTable();
+      applyCommonFilters();
     }
 
-    function renderTable() {
-      const fromD = document.getElementById('fromDate').value;
-      const toD = document.getElementById('toDate').value;
-      const fType = document.getElementById('filterType').value;
-      const fStat = document.getElementById('filterStatus').value;
-      const q = document.getElementById('searchText').value.trim().toLowerCase();
+    function applyCommonFilters() {
+      const f = getCommonFilterState();
+      const baseList = PTWCommon.filterBaseRecords(allRecords, f);
+      const counts = PTWCommon.computeKpiCounts(baseList);
+      PTWCommon.renderKpiGrid(document.getElementById('kpiGrid'), counts, f.status, 'selectKpiFilter');
+      renderTable(baseList, f);
+    }
 
-      const filtered = allRecords.filter((r) => {
-        const recDay = toLocalYmd(r.createdAt);
-        if (fromD && recDay < fromD) return false;
-        if (toD && recDay > toD) return false;
-        if (fType && r.ptwType !== fType) return false;
-        if (fStat === 'CLEARED' && !['AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'FINAL_VALIDATED_OK'].includes(r.overallStatus)) return false;
-        if (fStat === 'PENDING' && !['PENDING_STAGE1', 'PENDING_STAGE2'].includes(r.overallStatus)) return false;
-        if (fStat === 'REJECTED' && !['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)) return false;
-        if (q) {
-          const hay = `${r.ptwRefNumber} ${r.siteId} ${r.siteName} ${r.fileName}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
+    function renderTable(baseList, f) {
+      const filtered = baseList.filter((r) => PTWCommon.matchesStatusFilter(r, f.status));
 
-      const cleared = filtered.filter((r) => ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'FINAL_VALIDATED_OK'].includes(r.overallStatus)).length;
-      const pendingS1 = filtered.filter((r) => r.overallStatus === 'PENDING_STAGE1').length;
-      const pendingS2 = filtered.filter((r) => r.overallStatus === 'PENDING_STAGE2').length;
-      const rejected = filtered.filter((r) => ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)).length;
-
-      document.getElementById('kpiGrid').innerHTML = `
-        <div class="kpi"><div class="num">${filtered.length}</div><div class="lbl">Filtered PTWs</div></div>
-        <div class="kpi"><div class="num" style="color:#86efac;">${cleared}</div><div class="lbl">Authorised / Cleared</div></div>
-        <div class="kpi"><div class="num" style="color:#fcd34d;">${pendingS1}</div><div class="lbl">Pending Stage 1</div></div>
-        <div class="kpi"><div class="num" style="color:#fdba74;">${pendingS2}</div><div class="lbl">Pending Stage 2</div></div>
-        <div class="kpi"><div class="num" style="color:#fca5a5;">${rejected}</div><div class="lbl">Rejected / Hold</div></div>
-      `;
+      const noteEl = document.getElementById('activeFilterNote');
+      const parts = [];
+      if (f.fromDate || f.toDate) parts.push(`Date: ${f.fromDate || '...'} to ${f.toDate || '...'}`);
+      if (f.status) parts.push(`Status: ${f.status}`);
+      if (f.ptwType) parts.push(`Type: ${f.ptwType}`);
+      noteEl.textContent = parts.length ? `Filtered (${parts.join(' • ')})` : 'Showing all records';
 
       document.getElementById('rowCount').textContent = filtered.length;
       const tbody = document.getElementById('fieldTbody');
@@ -303,7 +299,7 @@
       }
 
       tbody.innerHTML = filtered.map((r) => {
-        const isCleared = ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3', 'FINAL_VALIDATED_OK'].includes(r.overallStatus);
+        const isCleared = PTWCommon.isAuthorisedStatus(r.overallStatus);
         const s3Badge = r.stage3?.decision
           ? `<span class="pill ${pillForStatus(r.stage3.decision)}">${r.stage3.decision}</span>`
           : (r.overallStatus === 'AUTHORISED_FOR_WORK' ? `<span class="pill pill-info">OPTIONAL</span>` : `<span class="pill pill-warn">${r.stage3?.status || 'LOCKED'}</span>`);
@@ -319,7 +315,7 @@
               <span class="pill pill-info">${r.ptwType}</span><br/>
               <span style="color:var(--muted);font-size:11px;">${fmtTime(r.createdAt)}</span>
             </td>
-            <td><span class="pill ${pillForStatus(r.overallStatus)}">${statusLabel(r.overallStatus)}</span></td>
+            <td><span class="pill ${pillForStatus(r.overallStatus)}">${PTWCommon.friendlyStatusLabel(r.overallStatus)}</span></td>
             <td>
               <div class="step-box">
                 <span class="pill ${pillForStatus(r.stage1?.decision || r.stage1?.status)}">${r.stage1?.decision || r.stage1?.status}</span>
