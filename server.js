@@ -271,6 +271,11 @@ app.get('/api/ptws/:id/pdf', async (req, res) => {
   await streamRecordPdf(rec, res, false);
 });
 
+app.post('/api/ptws/reextract-refs', async (req, res) => {
+  const updatedCount = await workflow.reextractBadRefs();
+  res.json({ ok: true, updatedCount });
+});
+
 app.post('/api/ptws/:id/resend', async (req, res) => {
   const rec = store.getRecord(req.params.id);
   if (!rec) return res.status(404).json({ error: 'PTW not found' });

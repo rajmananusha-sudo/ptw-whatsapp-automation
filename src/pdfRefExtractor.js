@@ -1,4 +1,5 @@
 const fs = require('fs');
+const path = require('path');
 const zlib = require('zlib');
 const pdfParse = require('pdf-parse');
 const sharp = require('sharp');
@@ -7,19 +8,50 @@ sharp.cache(false);
 const { PDFDocument, PDFName, PDFRawStream } = require('pdf-lib');
 const { createWorker } = require('tesseract.js');
 
-const PTW_REF_REGEX = /[Il1|]{2}[UZN]L\s*\/\s*[A-Za-z]+\s*\/[\s\S]*?\/\s*[A-Za-z]+\s*\/\s*\d{4}\s*\/\s*\d{1,5}/i;
+const PTW_REF_REGEX =
+  /\b[Il1|]{1,3}[UZN]L\s*\/\s*(?:Height|Excavation|Electrical)\s*\/?[\s\S]*?\/\s*[A-Za-z]+\s*\/\s*\d{4}\s*\/\s*\d{1,5}/i;
+
+function titleCaseWord(w) {
+  const s = String(w || '').trim();
+  if (!s) return s;
+  return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+}
 
 function normalizePtwRefMatch(raw) {
   if (!raw) return null;
   return raw
-    .replace(/^[Il1|]{2}([UZN])L/i, (_, c) => `II${c.toUpperCase()}L`)
-    .replace(/\bCountry:\s*[A-Za-z]+\s*/gi, '')
+    .replace(/^[Il1|]{1,3}([UZN])L/i, (_, c) => `II${c.toUpperCase()}L`)
+    .replace(/\bCountry:\s*[A-Za-z]*\s*/gi, '')
+    .replace(/^(II[UZN]L)\s*\/\s*(Height|Excavation|Electrical)\s*\/?\s*/i, (_, pfx, act) => {
+      return `${pfx.toUpperCase()}/${titleCaseWord(act)}/`;
+    })
     .replace(/\s*\/\s*/g, '/')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-async function extractPtwRefFromPdf(pdfPath) {
+function extractPtwRefFromFilename(fileName) {
+  if (!fileName) return null;
+  const base = path.basename(String(fileName), '.pdf');
+  const m = base.match(
+    /_PTW_(II[UZN]L)_(HEIGHT|ELECTRICAL|EXCAVATION)_(.+?)_(JANUARY|FEBRUARY|MARCH|APRIL|MAY|JUNE|JULY|AUGUST|SEPTEMBER|OCTOBER|NOVEMBER|DECEMBER)_(\d{4})_(\d{1,5})(?:\s*\(\d+\))?$/i
+  );
+  if (!m) return null;
+  const prefix = m[1].toUpperCase();
+  const activity = titleCaseWord(m[2]);
+  const partner = m[3].replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+  const month = titleCaseWord(m[4]);
+  const year = m[5];
+  const serial = m[6].padStart(3, '0');
+  return `${prefix}/${activity}/${partner}/${month}/${year}/${serial}`;
+}
+
+async function extractPtwRefFromPdf(pdfPath, originalFileName = '') {
+  const fileFallback = extractPtwRefFromFilename(
+    originalFileName || (pdfPath ? path.basename(pdfPath) : '')
+  );
+  if (fileFallback) return fileFallback;
+
   if (!pdfPath || !fs.existsSync(pdfPath)) return null;
   const pdfBytes = fs.readFileSync(pdfPath);
 
@@ -35,7 +67,7 @@ async function extractPtwRefFromPdf(pdfPath) {
     // Fallback to stream scan + Page 1 image OCR below
   }
 
-  // 1b) Fallback: inspect Page 1 content streams directly via pdf-lib (handles pdf-lib / uncompressed text)
+  // 1b) Fallback: inspect Page 1 content streams directly via pdf-lib
   try {
     const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
     const pages = doc.getPages();
@@ -59,12 +91,12 @@ async function extractPtwRefFromPdf(pdfPath) {
   try {
     const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
     const pages = doc.getPages();
-    if (!pages.length) return null;
+    if (!pages.length) return fileFallback;
 
     const p1 = pages[0];
     const resources = p1.node.Resources();
     const xObjects = resources ? resources.lookup(PDFName.of('XObject')) : null;
-    if (!xObjects) return null;
+    if (!xObjects) return fileFallback;
 
     let firstImageBytes = null;
     for (const key of xObjects.keys()) {
@@ -77,10 +109,10 @@ async function extractPtwRefFromPdf(pdfPath) {
         }
       }
     }
-    if (!firstImageBytes) return null;
+    if (!firstImageBytes) return fileFallback;
 
     const meta = await sharp(firstImageBytes).metadata();
-    if (!meta.width || !meta.height) return null;
+    if (!meta.width || !meta.height) return fileFallback;
 
     // Crop left column top metadata block (0.49 excludes right-side "Country: Uganda"; fallback to 0.75 if wider)
     const worker = await createWorker('eng');
@@ -108,7 +140,12 @@ async function extractPtwRefFromPdf(pdfPath) {
         const ocrText = String(ocrResult?.data?.text || '').replace(/\s+/g, ' ').trim();
         const match = ocrText.match(PTW_REF_REGEX);
         if (match) {
-          return normalizePtwRefMatch(match[0]);
+          const normalized = normalizePtwRefMatch(match[0]);
+          // If OCR had clipped "C " right before partner continuation, prefer clean filename fallback if available
+          if (fileFallback && /\bC\s+[A-Z0-9]+\//i.test(normalized)) {
+            return fileFallback;
+          }
+          return normalized;
         }
       }
     } finally {
@@ -118,10 +155,11 @@ async function extractPtwRefFromPdf(pdfPath) {
     console.warn('PTW Ref OCR fallback warning:', err.message);
   }
 
-  return null;
+  return fileFallback;
 }
 
 module.exports = {
   extractPtwRefFromPdf,
+  extractPtwRefFromFilename,
   normalizePtwRefMatch
 };

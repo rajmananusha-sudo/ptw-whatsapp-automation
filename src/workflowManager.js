@@ -6,7 +6,7 @@ const { classifyPtwFile, parseSiteMetadata, normalizePhone } = require('./config
 const { ORIGINALS_DIR, UPLOADS_DIR, WORKING_DIR } = require('./store');
 const { generateStampedPdf, formatDisplayTime } = require('./pdfEngine');
 const { generateExcelReport } = require('./excelEngine');
-const { extractPtwRefFromPdf } = require('./pdfRefExtractor');
+const { extractPtwRefFromPdf, extractPtwRefFromFilename, normalizePtwRefMatch } = require('./pdfRefExtractor');
 const {
   pushCloudPdfOverwrite,
   pushCloudExcel,
@@ -77,6 +77,9 @@ class WorkflowManager {
   }
 
   async start() {
+    await this.reextractBadRefs().catch((err) => {
+      this.store.addLog('warn', `Ref backfill warning: ${err.message}`);
+    });
     if (!fs.existsSync(this.watchDir)) {
       this.store.addLog('info', `Local Drive path not present (${this.watchDir}); running in Cloud Bridge mode.`);
       return;
@@ -258,8 +261,8 @@ class WorkflowManager {
       const originalLocalPath = path.join(ORIGINALS_DIR, `${id}.pdf`);
       fs.copyFileSync(filePath, originalLocalPath);
 
-      const ptwRefNumber = (await extractPtwRefFromPdf(originalLocalPath)) || id;
       const meta = parseSiteMetadata(filePath, this.watchDir);
+      const ptwRefNumber = (await extractPtwRefFromPdf(originalLocalPath, meta.fileName)) || id;
       const now = new Date().toISOString();
 
       const record = {
@@ -335,8 +338,8 @@ class WorkflowManager {
     const originalLocalPath = path.join(ORIGINALS_DIR, `${id}.pdf`);
     fs.writeFileSync(originalLocalPath, pdfBuffer);
 
-    const ptwRefNumber = (await extractPtwRefFromPdf(originalLocalPath)) || id;
     const parsedMeta = parseSiteMetadata(path.join(country || 'Uganda', siteId || 'UG-Unknown', fileName), '');
+    const ptwRefNumber = (await extractPtwRefFromPdf(originalLocalPath, fileName)) || id;
     const now = new Date().toISOString();
 
     const record = {
@@ -796,6 +799,51 @@ class WorkflowManager {
     }
 
     throw new Error('Unknown stage.');
+  }
+
+  async reextractBadRefs() {
+    const records = this.store.getAllRecords();
+    let updatedCount = 0;
+    for (const rec of records) {
+      let changed = false;
+      const needsRef = !rec.ptwRefNumber || /^PTW-/i.test(rec.ptwRefNumber) || /Country:/i.test(rec.ptwRefNumber);
+      if (needsRef) {
+        let fixedRef = null;
+        if (rec.ptwRefNumber && /Country:/i.test(rec.ptwRefNumber)) {
+          fixedRef = normalizePtwRefMatch(rec.ptwRefNumber);
+        }
+        if (!fixedRef || /^PTW-/i.test(fixedRef)) {
+          fixedRef = extractPtwRefFromFilename(rec.fileName);
+        }
+        if (!fixedRef) {
+          await this.ensureLocalAssets(rec);
+          const pdfPath = fs.existsSync(rec.originalLocalPath) ? rec.originalLocalPath : rec.workingPdfPath;
+          fixedRef = await extractPtwRefFromPdf(pdfPath, rec.fileName);
+        }
+        if (fixedRef && fixedRef !== rec.ptwRefNumber) {
+          rec.ptwRefNumber = fixedRef;
+          changed = true;
+        }
+      }
+
+      if (rec.siteName && /(?:Work Permit|PTW_II[UZN]L|IIUL\s+(?:HEIGHT|ELECTRICAL|EXCAVATION))/i.test(rec.siteName)) {
+        const cleanMeta = parseSiteMetadata(path.join(rec.country || 'Uganda', rec.siteId || '', rec.fileName), '');
+        if (cleanMeta.siteName && cleanMeta.siteName !== rec.siteName) {
+          rec.siteName = cleanMeta.siteName;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        this.store.saveRecord(rec);
+        updatedCount++;
+      }
+    }
+    if (updatedCount > 0) {
+      this.store.addLog('success', `Normalized PTW Reference Number & Site Name for ${updatedCount} existing record(s).`);
+      await this.refreshExcel();
+    }
+    return updatedCount;
   }
 
   refreshExcel() {

@@ -59,19 +59,32 @@ function classifyPtwFile(filePath) {
 function parseSiteMetadata(filePath, watchRoot) {
   const rel = path.relative(watchRoot, filePath);
   const parts = rel.split(path.sep).filter(Boolean);
-  const fileName = path.basename(filePath, '.pdf');
-  const nameTokens = fileName.split('_');
+  const baseName = path.basename(filePath, '.pdf');
+
+  // Strip template name & optional _PTW_IIUL_... suffix so siteName stays clean
+  const cleanedBase = baseName
+    .replace(/_(?:Height Work Permit|Electrical Work Permit|Excavation,\s*Piling).*$/i, '')
+    .replace(/_PTW_II[UZN]L_.*$/i, '');
+  const nameTokens = cleanedBase.split('_').filter(Boolean);
 
   let country = parts.length >= 3 ? parts[0] : '';
   let siteId = parts.length >= 2 ? parts[parts.length - 2] : '';
   let siteName = '';
 
-  if (nameTokens.length >= 2) {
-    if (!siteId || /^[A-Z]{2}-\d+/i.test(nameTokens[0])) {
-      siteId = nameTokens[0];
+  if (nameTokens.length >= 1 && /^[A-Z]{2}-\d+/i.test(nameTokens[0])) {
+    siteId = nameTokens[0];
+    if (nameTokens.length >= 2) {
+      siteName = nameTokens.slice(1).join(' ');
     }
-    if (nameTokens.length >= 3) {
-      siteName = nameTokens.slice(1, nameTokens.length - 1).join(' ');
+  } else {
+    const rawTokens = baseName.split('_');
+    if (rawTokens.length >= 2) {
+      if (!siteId || /^[A-Z]{2}-\d+/i.test(rawTokens[0])) {
+        siteId = rawTokens[0];
+      }
+      if (rawTokens.length >= 3) {
+        siteName = rawTokens.slice(1, rawTokens.length - 1).join(' ');
+      }
     }
   }
 
