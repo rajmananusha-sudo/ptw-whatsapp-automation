@@ -1,0 +1,11 @@
+name = "indus-africa-ptw"
+main = "worker.js"
+compatibility_date = "2026-12-20"
+account_id = "ff254b78a1796cd414b0ba531a6759a1"
+workers_dev = true
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true

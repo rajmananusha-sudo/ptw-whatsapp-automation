@@ -25,14 +25,14 @@ android {
             dimension = "role"
             applicationId = "com.ptw.automation.admin"
             resValue("string", "app_name", "Indus Africa PTW Admin")
-            buildConfigField("String", "DEFAULT_URL", "\"https://ptw-whatsapp-automation.onrender.com/\"")
+            buildConfigField("String", "DEFAULT_URL", "\"https://indus-africa-ptw.raj-man-anusha.workers.dev/\"")
             buildConfigField("boolean", "FIELD_LOCKED", "false")
         }
         create("field") {
             dimension = "role"
             applicationId = "com.ptw.automation.field"
             resValue("string", "app_name", "Indus Africa PTW")
-            buildConfigField("String", "DEFAULT_URL", "\"https://ptw-whatsapp-automation.onrender.com/field\"")
+            buildConfigField("String", "DEFAULT_URL", "\"https://indus-africa-ptw.raj-man-anusha.workers.dev/field\"")
             buildConfigField("boolean", "FIELD_LOCKED", "true")
         }
     }
