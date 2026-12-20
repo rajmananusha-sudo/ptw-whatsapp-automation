@@ -1,0 +1,74 @@
+name: Build PTW Android APKs (Admin & Field)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'android-app/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Accept Android SDK licenses and install SDK 35
+        run: |
+          SDK_MANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK_MANAGER" --licenses > /dev/null || true
+          "$SDK_MANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Admin & Field Debug APKs
+        run: gradle assembleAdminDebug assembleFieldDebug --no-daemon
+
+      - name: Copy APKs to friendly filenames
+        run: |
+          cp app/build/outputs/apk/admin/debug/app-admin-debug.apk PTW-Admin.apk
+          cp app/build/outputs/apk/field/debug/app-field-debug.apk PTW-Field.apk
+
+      - name: Upload PTW-Admin.apk Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PTW-Admin-APK
+          path: android-app/PTW-Admin.apk
+          retention-days: 90
+
+      - name: Upload PTW-Field.apk Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PTW-Field-APK
+          path: android-app/PTW-Field.apk
+          retention-days: 90
+
+      - name: Publish Direct Download Release (latest-apk)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk PTW-Admin.apk PTW-Field.apk --clobber
+          else
+            gh release create latest-apk PTW-Admin.apk PTW-Field.apk \
+              --title "PTW Automation Android APKs (Admin & Field)" \
+              --notes "Direct mobile APK downloads for PTW Admin and PTW Field Monitor (Read-Only)."
+          fi

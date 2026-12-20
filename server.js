@@ -65,6 +65,19 @@ app.get('/field', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'field.html'));
 });
 
+// Direct Android APK Download Redirects
+const APK_RELEASE_BASE =
+  process.env.APK_RELEASE_BASE ||
+  'https://github.com/rajmananusha-sudo/ptw-whatsapp-automation/releases/download/latest-apk';
+
+app.get('/download/PTW-Admin.apk', (req, res) => {
+  res.redirect(302, `${APK_RELEASE_BASE}/PTW-Admin.apk`);
+});
+
+app.get('/download/PTW-Field.apk', (req, res) => {
+  res.redirect(302, `${APK_RELEASE_BASE}/PTW-Field.apk`);
+});
+
 // ========================
 // SYSTEM STATUS & WHATSAPP
 // ========================
