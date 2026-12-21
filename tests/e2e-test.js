@@ -164,11 +164,101 @@ async function runTest() {
   const trackerSheet = wb.getWorksheet('PTW Flow Tracker');
   assert.strictEqual(trackerSheet.getCell('A2').value, 'IIUL/Height/Tesla/December/2026/031');
 
+  // 6. Verify Same-Day Cutoff Auto-Lock (Locked for No Action & Last Milestone Freeze)
+  // 6a. Same-day pending record must NOT lock
+  const sameDayPdf = path.join(siteDir, 'UG-999998_SAME_DAY_Height Work Permit (For Group Working Only).pdf');
+  const svgSame = svg.replace('2026/031', '2026/901').replace('UG-999999', 'UG-999998');
+  const sameDoc = await PDFDocument.create();
+  const sameJpg = await sameDoc.embedJpg(await sharp(Buffer.from(svgSame)).jpeg({ quality: 90 }).toBuffer());
+  const samePg = sameDoc.addPage([595, 842]);
+  samePg.drawImage(sameJpg, { x: 0, y: 0, width: 595, height: 842 });
+  fs.writeFileSync(sameDayPdf, await sameDoc.save());
+
+  const recSameDay = await workflow.handleDetectedFile(sameDayPdf, true);
+  assert.strictEqual(workflow.isSameDayExpired(recSameDay, new Date()), false, 'Same-day pending PTW must remain active');
+
+  // 6b. Yesterday Stage 1 unattended -> locks at Stage 1
+  const oldS1Pdf = path.join(siteDir, 'UG-999997_OLD_S1_Height Work Permit (For Group Working Only).pdf');
+  const svgOld1 = svg.replace('2026/031', '2026/902').replace('UG-999999', 'UG-999997');
+  const old1Doc = await PDFDocument.create();
+  const old1Jpg = await old1Doc.embedJpg(await sharp(Buffer.from(svgOld1)).jpeg({ quality: 90 }).toBuffer());
+  old1Doc.addPage([595, 842]).drawImage(old1Jpg, { x: 0, y: 0, width: 595, height: 842 });
+  fs.writeFileSync(oldS1Pdf, await old1Doc.save());
+
+  const recOldS1 = await workflow.handleDetectedFile(oldS1Pdf, true);
+  const yesterdayIso = new Date(Date.now() - 2 * 86400000).toISOString();
+  recOldS1.createdAt = yesterdayIso;
+  store.saveRecord(recOldS1);
+
+  // 6c. Yesterday Stage 1 APPROVED, Stage 2 unattended -> freezes at Stage 1 Approved / Stage 2 Locked
+  const oldS2Pdf = path.join(siteDir, 'UG-999996_OLD_S2_Height Work Permit (For Group Working Only).pdf');
+  const svgOld2 = svg.replace('2026/031', '2026/903').replace('UG-999999', 'UG-999996');
+  const old2Doc = await PDFDocument.create();
+  const old2Jpg = await old2Doc.embedJpg(await sharp(Buffer.from(svgOld2)).jpeg({ quality: 90 }).toBuffer());
+  old2Doc.addPage([595, 842]).drawImage(old2Jpg, { x: 0, y: 0, width: 595, height: 842 });
+  fs.writeFileSync(oldS2Pdf, await old2Doc.save());
+
+  const recOldS2 = await workflow.handleDetectedFile(oldS2Pdf, true);
+  await workflow.submitStage(recOldS2.stage1.token, {
+    actorName: 'Hamza',
+    actorRole: 'DH',
+    actorPhone: '+256 757939986',
+    decision: 'APPROVED',
+    remarks: 'Stage 1 approved same day.'
+  });
+  recOldS2.createdAt = yesterdayIso;
+  store.saveRecord(recOldS2);
+
+  // Completed Stage 2 (AUTHORISED_FOR_WORK) from earlier day must NOT be locked
+  s2Res.createdAt = yesterdayIso; // note: rec was progressed to s3Res above (FINAL_VALIDATED_OK); also verify AUTHORISED_FOR_WORK directly:
+  const mockAuthRec = {
+    ...recSameDay,
+    id: 'PTW-MOCK-AUTH',
+    overallStatus: 'AUTHORISED_FOR_WORK',
+    createdAt: yesterdayIso
+  };
+  assert.strictEqual(workflow.isSameDayExpired(mockAuthRec, new Date()), false, 'Already Authorised PTW must NOT be locked');
+
+  const lockedList = await workflow.lockExpiredPendingPtws(new Date());
+  const lockedIds = lockedList.map((r) => r.id);
+  assert(lockedIds.includes(recOldS1.id), 'Yesterday PENDING_STAGE1 should be locked');
+  assert(lockedIds.includes(recOldS2.id), 'Yesterday PENDING_STAGE2 should be locked');
+  assert(!lockedIds.includes(recSameDay.id), 'Today PENDING_STAGE1 must not be locked');
+
+  const locked1 = store.getRecord(recOldS1.id);
+  assert.strictEqual(locked1.overallStatus, 'LOCKED_NO_ACTION');
+  assert.strictEqual(locked1.lockedNoAction.lockedStage, 1);
+  assert.strictEqual(locked1.stage1.decision, 'LOCKED FOR NO ACTION');
+  await assert.rejects(
+    () => workflow.submitStage(locked1.stage1.token, { actorName: 'Hamza', decision: 'APPROVED' }),
+    /Locked for No Action/i
+  );
+
+  const locked2 = store.getRecord(recOldS2.id);
+  assert.strictEqual(locked2.overallStatus, 'LOCKED_NO_ACTION');
+  assert.strictEqual(locked2.lockedNoAction.lockedStage, 2);
+  assert.strictEqual(locked2.stage1.decision, 'APPROVED', 'Stage 1 milestone must remain preserved');
+  assert.strictEqual(locked2.stage2.decision, 'LOCKED FOR NO ACTION');
+  await assert.rejects(
+    () =>
+      workflow.submitStage(
+        locked2.stage2.token,
+        { actorName: 'Allan', decision: 'APPROVED FOR WORK' },
+        [
+          { path: s2Img1, originalname: 'p1.jpg', mimetype: 'image/jpeg' },
+          { path: s2Img2, originalname: 'p2.jpg', mimetype: 'image/jpeg' }
+        ]
+      ),
+    /Locked for No Action/i
+  );
+
   // Clean up test record from DB and temp folder so real DB stays pristine
-  delete store.state.records[rec.id];
-  delete store.state.tokens[rec.stage1.token];
-  delete store.state.tokens[s1Res.stage2.token];
-  delete store.state.tokens[s2Res.stage3.token];
+  for (const rToClean of [rec, recSameDay, recOldS1, recOldS2]) {
+    delete store.state.records[rToClean.id];
+    if (rToClean.stage1?.token) delete store.state.tokens[rToClean.stage1.token];
+    if (rToClean.stage2?.token) delete store.state.tokens[rToClean.stage2.token];
+    if (rToClean.stage3?.token) delete store.state.tokens[rToClean.stage3.token];
+  }
   for (const k of Object.keys(store.state.knownFiles)) {
     if (k.includes('_tmp_e2e')) delete store.state.knownFiles[k];
   }
@@ -179,7 +269,8 @@ async function runTest() {
     ptwId: rec.id,
     finalPages: finalDrivePdf.getPageCount(),
     whatsappBroadcasts: sentMessages.length,
-    excelSheets: wb.worksheets.map((w) => w.name)
+    excelSheets: wb.worksheets.map((w) => w.name),
+    lockedTestedCount: lockedList.length
   });
 }
 

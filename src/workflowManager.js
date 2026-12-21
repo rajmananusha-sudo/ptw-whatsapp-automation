@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const chokidar = require('chokidar');
-const { classifyPtwFile, parseSiteMetadata, normalizePhone } = require('./config');
+const { classifyPtwFile, parseSiteMetadata, normalizePhone, getSiteTimeZone, getLocalDateYmd } = require('./config');
 const { ORIGINALS_DIR, UPLOADS_DIR, WORKING_DIR } = require('./store');
 const { generateStampedPdf, formatDisplayTime } = require('./pdfEngine');
 const { generateExcelReport } = require('./excelEngine');
@@ -67,6 +67,8 @@ class WorkflowManager {
     this.excelFileName = excelFileName || 'PTW_Workflow_Summary_Report.xlsx';
     this.watcher = null;
     this.pollTimer = null;
+    this.lockSweepTimer = null;
+    this.isLockSweepRunning = false;
     this.selfWritingPaths = new Set();
     this.processingPaths = new Set();
     this.processingPtwKeys = new Set();
@@ -96,12 +98,144 @@ class WorkflowManager {
       case 'FINAL_VALIDATED_OK': return 6;
       case 'AUTHORISED_FOR_WORK':
       case 'PENDING_STAGE3': return 5;
+      case 'LOCKED_NO_ACTION':
       case 'PENDING_STAGE2': return 4;
       case 'PENDING_STAGE1': return 3;
       case 'STAGE3_NOT_OK': return 2;
       case 'STAGE2_REJECTED':
       case 'STAGE1_REJECTED': return 1;
       default: return 0;
+    }
+  }
+
+  isSameDayExpired(record, nowDate = new Date()) {
+    if (!record || !['PENDING_STAGE1', 'PENDING_STAGE2'].includes(record.overallStatus)) {
+      return false;
+    }
+    const tz = getSiteTimeZone();
+    const raisedDate = getLocalDateYmd(record.createdAt, tz);
+    const todayDate = getLocalDateYmd(nowDate, tz);
+    if (!raisedDate || !todayDate) return false;
+    return raisedDate < todayDate;
+  }
+
+  getLastMilestoneInfo(record) {
+    if (record.overallStatus === 'PENDING_STAGE2' || record.stage1?.decision === 'APPROVED') {
+      return {
+        lockedStage: 2,
+        lastMilestone: 'Stage 1 Approved — Stage 2 Authorisation Unattended'
+      };
+    }
+    return {
+      lockedStage: 1,
+      lastMilestone: 'Stage 1 Approval Unattended'
+    };
+  }
+
+  applyLockNoActionToRecord(record, nowDate = new Date()) {
+    const tz = getSiteTimeZone();
+    const nowIso = nowDate.toISOString();
+    const raisedDate = getLocalDateYmd(record.createdAt, tz);
+    const lockedDate = getLocalDateYmd(nowDate, tz);
+    const { lockedStage, lastMilestone } = this.getLastMilestoneInfo(record);
+
+    record.overallStatus = 'LOCKED_NO_ACTION';
+    record.lockedNoAction = {
+      locked: true,
+      lockedAt: nowIso,
+      raisedDate,
+      lockedDate,
+      timeZone: tz,
+      lockedStage,
+      lastMilestone
+    };
+
+    if (lockedStage === 1) {
+      record.stage1 = {
+        ...record.stage1,
+        status: 'LOCKED_NO_ACTION',
+        decision: 'LOCKED FOR NO ACTION',
+        remarks: record.stage1?.remarks || `Auto-locked: not attended on raised date (${raisedDate})`,
+        lockedAt: nowIso
+      };
+      record.stage2 = { ...record.stage2, status: 'LOCKED' };
+      record.stage3 = { ...record.stage3, status: 'LOCKED' };
+    } else {
+      record.stage2 = {
+        ...record.stage2,
+        status: 'LOCKED_NO_ACTION',
+        decision: 'LOCKED FOR NO ACTION',
+        remarks: record.stage2?.remarks || `Auto-locked: Stage 2 not attended on raised date (${raisedDate})`,
+        lockedAt: nowIso
+      };
+      record.stage3 = { ...record.stage3, status: 'LOCKED' };
+    }
+
+    record.history = record.history || [];
+    record.history.push({
+      time: nowIso,
+      stage: `Stage ${lockedStage} (Same-Day Freeze)`,
+      event: 'LOCKED_NO_ACTION',
+      actor: 'System',
+      details: `PTW raised on ${raisedDate} was unattended on ${raisedDate} (${tz}). Frozen at milestone: ${lastMilestone}.`
+    });
+
+    this.store.saveRecord(record);
+    return record;
+  }
+
+  async syncLockedPdf(record) {
+    try {
+      await this.ensureLocalAssets(record);
+      const { workingPath, outBytes } = await generateStampedPdf(record);
+      record.workingPdfPath = workingPath;
+      this.store.saveRecord(record);
+      await this.overwriteDrivePdf(record, outBytes);
+    } catch (err) {
+      this.store.addLog(
+        'warn',
+        `Locked PDF stamp deferred for ${record.ptwRefNumber || record.id}: ${err.message}`
+      );
+    }
+  }
+
+  async lockSingleRecord(record, nowDate = new Date()) {
+    this.applyLockNoActionToRecord(record, nowDate);
+    this.store.addLog(
+      'warn',
+      `Auto-locked ${record.ptwRefNumber || record.id} as LOCKED_NO_ACTION (${record.lockedNoAction.lastMilestone}; raised ${record.lockedNoAction.raisedDate}).`
+    );
+    await this.syncLockedPdf(record);
+    await this.refreshExcel();
+    return record;
+  }
+
+  async lockExpiredPendingPtws(nowDate = new Date()) {
+    if (this.isLockSweepRunning) return [];
+    this.isLockSweepRunning = true;
+    const lockedRecords = [];
+    try {
+      const records = this.store.getAllRecords();
+      for (const rec of records) {
+        if (!this.isSameDayExpired(rec, nowDate)) continue;
+        this.applyLockNoActionToRecord(rec, nowDate);
+        lockedRecords.push(rec);
+        this.store.addLog(
+          'warn',
+          `Auto-locked ${rec.ptwRefNumber || rec.id} as LOCKED_NO_ACTION (${rec.lockedNoAction.lastMilestone}; raised ${rec.lockedNoAction.raisedDate}).`
+        );
+      }
+
+      for (const rec of lockedRecords) {
+        await this.syncLockedPdf(rec);
+      }
+
+      if (lockedRecords.length > 0) {
+        await this.refreshExcel();
+      }
+      return lockedRecords;
+    } finally {
+      this.isLockSweepRunning = false;
     }
   }
 
@@ -112,6 +246,17 @@ class WorkflowManager {
     await this.deduplicateExistingRecords().catch((err) => {
       this.store.addLog('warn', `Dedup cleanup warning: ${err.message}`);
     });
+    await this.lockExpiredPendingPtws().catch((err) => {
+      this.store.addLog('warn', `Same-day lock sweep warning: ${err.message}`);
+    });
+
+    // Run same-day expiry check every 60s in both local Drive and Cloud Bridge modes
+    this.lockSweepTimer = setInterval(() => {
+      this.lockExpiredPendingPtws().catch((err) => {
+        this.store.addLog('error', `Same-day lock sweep error: ${err.message}`);
+      });
+    }, 60 * 1000);
+
     if (!fs.existsSync(this.watchDir)) {
       this.store.addLog('info', `Local Drive path not present (${this.watchDir}); running in Cloud Bridge mode.`);
       return;
@@ -137,6 +282,10 @@ class WorkflowManager {
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
+    }
+    if (this.lockSweepTimer) {
+      clearInterval(this.lockSweepTimer);
+      this.lockSweepTimer = null;
     }
   }
 
@@ -806,6 +955,18 @@ class WorkflowManager {
     }
 
     const { stage, record } = resolved;
+    if (record.overallStatus === 'LOCKED_NO_ACTION') {
+      throw new Error(
+        `This PTW is Locked for No Action (${record.lockedNoAction?.lastMilestone || 'unattended on raised date'}). No further action is allowed.`
+      );
+    }
+    if ((stage === 1 || stage === 2) && this.isSameDayExpired(record)) {
+      await this.lockSingleRecord(record);
+      throw new Error(
+        `This PTW was raised on ${record.lockedNoAction?.raisedDate || 'an earlier date'} and was not attended on the same date. It is now Locked for No Action.`
+      );
+    }
+
     await this.ensureLocalAssets(record);
     const now = new Date().toISOString();
     const actorName = String(payload.actorName || '').trim();

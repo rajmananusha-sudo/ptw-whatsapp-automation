@@ -40,6 +40,9 @@ function statusFill(status) {
   if (s.includes('REJECT') || s.includes('NOT_OK') || s === 'NOT OK') {
     return 'FEE2E2';
   }
+  if (s.includes('LOCKED')) {
+    return 'E2E8F0';
+  }
   if (s.includes('PENDING') || s.includes('OPTIONAL')) {
     return 'FEF3C7';
   }
@@ -58,7 +61,7 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
     views: [{ showGridLines: true }]
   });
 
-  summarySheet.mergeCells('A1:G1');
+  summarySheet.mergeCells('A1:H1');
   const titleCell = summarySheet.getCell('A1');
   titleCell.value = 'PTW WHATSAPP APPROVAL, AUTHORISATION & VALIDATION SUMMARY';
   titleCell.font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
@@ -66,7 +69,7 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
   titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
   summarySheet.getRow(1).height = 32;
 
-  summarySheet.mergeCells('A2:G2');
+  summarySheet.mergeCells('A2:H2');
   const subCell = summarySheet.getCell('A2');
   subCell.value = `Generated: ${formatDisplayTime(new Date().toISOString())} | Source Folder: ${watchDir}`;
   subCell.font = { italic: true, size: 10, color: { argb: 'FF475569' } };
@@ -83,6 +86,7 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
   const rejectedHold = records.filter((r) =>
     ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)
   ).length;
+  const lockedNoAction = records.filter((r) => r.overallStatus === 'LOCKED_NO_ACTION').length;
 
   const completedDurations = records
     .filter((r) => r.stage2?.decision === 'APPROVED FOR WORK' && r.stage2?.timestamp)
@@ -105,6 +109,7 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
     ['Optional Audit Completed (OK)', auditedOk, total ? `${Math.round((auditedOk / total) * 100)}%` : '0%'],
     ['Total Cleared for Work (Stage 2+ Authorised)', totalClearedToWork, total ? `${Math.round((totalClearedToWork / total) * 100)}%` : '0%'],
     ['Rejected / Hold (Not OK)', rejectedHold, total ? `${Math.round((rejectedHold / total) * 100)}%` : '0%'],
+    ['Locked for No Action (Unattended Same Day)', lockedNoAction, total ? `${Math.round((lockedNoAction / total) * 100)}%` : '0%'],
     ['Avg Authorisation Turnaround (Minutes to Stage 2)', avgTurnaround, '-']
   ];
 
@@ -129,7 +134,8 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
     'Pending S2',
     'Authorised (S2)',
     'Audited OK (S3)',
-    'Rejected / Not OK'
+    'Rejected / Not OK',
+    'Locked (No Action)'
   ]);
   styleHeaderRow(typeHeader, '0F766E');
 
@@ -143,7 +149,8 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
       subset.filter((r) => r.overallStatus === 'PENDING_STAGE2').length,
       subset.filter((r) => ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3'].includes(r.overallStatus)).length,
       subset.filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK').length,
-      subset.filter((r) => ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)).length
+      subset.filter((r) => ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)).length,
+      subset.filter((r) => r.overallStatus === 'LOCKED_NO_ACTION').length
     ]);
     row.eachCell((c, idx) => {
       c.font = { size: 10, bold: idx === 1 };
@@ -163,6 +170,7 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
     { width: 14 },
     { width: 14 },
     { width: 16 },
+    { width: 18 },
     { width: 18 }
   ];
 
@@ -217,20 +225,25 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
       rec.siteName,
       rec.ptwType,
       rec.fileName,
-      rec.overallStatus,
+      rec.overallStatus === 'LOCKED_NO_ACTION'
+        ? `LOCKED FOR NO ACTION (${rec.lockedNoAction?.lastMilestone || 'Frozen'})`
+        : rec.overallStatus,
       formatDisplayTime(rec.createdAt),
       formatDisplayTime(rec.updatedAt),
       rec.stage1?.decision || 'PENDING',
       rec.stage1?.actorName ? `${rec.stage1.actorName} (${rec.stage1.actorRole || ''})` : '-',
       rec.stage1?.timestamp ? formatDisplayTime(rec.stage1.timestamp) : '-',
       rec.stage1?.remarks || '-',
-      rec.stage2?.decision || (rec.stage1?.decision === 'REJECTED' ? 'STOPPED' : 'PENDING'),
+      rec.stage2?.decision ||
+        (rec.stage1?.decision === 'REJECTED' || rec.overallStatus === 'LOCKED_NO_ACTION'
+          ? 'STOPPED'
+          : 'PENDING'),
       rec.stage2?.actorName ? `${rec.stage2.actorName} (${rec.stage2.actorRole || ''})` : '-',
       rec.stage2?.timestamp ? formatDisplayTime(rec.stage2.timestamp) : '-',
       rec.stage2?.photos?.length || 0,
       rec.stage2?.remarks || '-',
       rec.stage3?.decision ||
-        (['STAGE1_REJECTED', 'STAGE2_REJECTED'].includes(rec.overallStatus)
+        (['STAGE1_REJECTED', 'STAGE2_REJECTED', 'LOCKED_NO_ACTION'].includes(rec.overallStatus)
           ? 'STOPPED'
           : rec.overallStatus === 'AUTHORISED_FOR_WORK'
             ? 'OPTIONAL_PENDING'

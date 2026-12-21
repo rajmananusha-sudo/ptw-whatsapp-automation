@@ -101,7 +101,8 @@ app.get('/api/status', (req, res) => {
     finalOk: records.filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK').length,
     rejectedOrHold: records.filter((r) =>
       ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)
-    ).length
+    ).length,
+    lockedNoAction: records.filter((r) => r.overallStatus === 'LOCKED_NO_ACTION').length
   };
 
   res.json({
@@ -216,6 +217,7 @@ function sanitizeFieldRecord(r) {
     siteName: r.siteName,
     fileName: r.fileName,
     overallStatus: r.overallStatus,
+    lockedNoAction: r.lockedNoAction || null,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     canDownloadAuthorised: [
@@ -250,7 +252,8 @@ function sanitizeFieldRecord(r) {
   };
 }
 
-app.get('/api/field/ptws', (req, res) => {
+app.get('/api/field/ptws', async (req, res) => {
+  await workflow.lockExpiredPendingPtws().catch(() => {});
   res.json(store.getAllRecords().map(sanitizeFieldRecord));
 });
 
@@ -261,7 +264,8 @@ app.get('/api/field/ptws/:id/pdf', async (req, res) => {
   await streamRecordPdf(rec, res, dl);
 });
 
-app.get('/api/ptws', (req, res) => {
+app.get('/api/ptws', async (req, res) => {
+  await workflow.lockExpiredPendingPtws().catch(() => {});
   res.json(store.getAllRecords().map(decorateRecord));
 });
 
@@ -284,6 +288,13 @@ app.post('/api/ptws/deduplicate', async (req, res) => {
 app.post('/api/ptws/:id/resend', async (req, res) => {
   const rec = store.getRecord(req.params.id);
   if (!rec) return res.status(404).json({ error: 'PTW not found' });
+
+  if (workflow.isSameDayExpired(rec)) {
+    await workflow.lockSingleRecord(rec);
+  }
+  if (rec.overallStatus === 'LOCKED_NO_ACTION') {
+    return res.status(400).json({ error: 'PTW is Locked for No Action (unattended on raised date).' });
+  }
 
   let stage = 0;
   if (rec.overallStatus === 'PENDING_STAGE1') stage = 1;
@@ -380,13 +391,16 @@ app.post('/api/cloud/drive-intake', async (req, res) => {
 // ========================
 // MOBILE STAGE PORTAL APIs
 // ========================
-app.get('/api/ptw/token/:token', (req, res) => {
+app.get('/api/ptw/token/:token', async (req, res) => {
   const resolved = store.resolveToken(req.params.token);
   if (!resolved) {
     return res.status(404).json({ error: 'Invalid or expired PTW link.' });
   }
 
   const { stage, record } = resolved;
+  if (workflow.isSameDayExpired(record)) {
+    await workflow.lockSingleRecord(record).catch(() => {});
+  }
   const contacts = store.getContacts();
   const stageContacts =
     stage === 1 ? contacts.approvers : stage === 2 ? contacts.authorisers : contacts.validators;
@@ -414,6 +428,7 @@ app.get('/api/ptw/token/:token', (req, res) => {
       siteName: record.siteName,
       fileName: record.fileName,
       overallStatus: record.overallStatus,
+      lockedNoAction: record.lockedNoAction || null,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
       stage1: {

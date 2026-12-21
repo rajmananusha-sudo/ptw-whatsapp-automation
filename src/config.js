@@ -97,10 +97,31 @@ function parseSiteMetadata(filePath, watchRoot) {
   };
 }
 
+function getSiteTimeZone() {
+  return process.env.TIMEZONE || 'Africa/Kampala';
+}
+
+function getLocalDateYmd(dateInput = new Date(), timeZone = getSiteTimeZone()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
 module.exports = {
   DEFAULT_ROLES,
   PTW_MATCHERS,
   normalizePhone,
   classifyPtwFile,
-  parseSiteMetadata
+  parseSiteMetadata,
+  getSiteTimeZone,
+  getLocalDateYmd
 };

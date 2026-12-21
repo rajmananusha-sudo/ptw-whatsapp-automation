@@ -46,6 +46,8 @@ function overallBadge(record) {
       return { text: 'PTW REJECTED BY AUTHORISER', bg: rgb(0.75, 0.14, 0.14), fg: rgb(1, 1, 1) };
     case 'STAGE1_REJECTED':
       return { text: 'PTW REJECTED BY APPROVER', bg: rgb(0.75, 0.14, 0.14), fg: rgb(1, 1, 1) };
+    case 'LOCKED_NO_ACTION':
+      return { text: 'LOCKED FOR NO ACTION (FROZEN)', bg: rgb(0.32, 0.36, 0.44), fg: rgb(1, 1, 1) };
     case 'PENDING_STAGE2':
       return { text: 'STAGE 1 APPROVED - PENDING AUTHORISER', bg: rgb(0.76, 0.46, 0.04), fg: rgb(1, 1, 1) };
     default:
@@ -169,6 +171,20 @@ async function generateStampedPdf(record) {
     color: badge.fg
   });
   cursorY -= 36;
+
+  if (record.overallStatus === 'LOCKED_NO_ACTION' && record.lockedNoAction) {
+    certPage.drawText(
+      `FROZEN MILESTONE: ${record.lockedNoAction.lastMilestone} | Raised: ${record.lockedNoAction.raisedDate} | Locked: ${record.lockedNoAction.lockedDate}`.slice(0, 105),
+      {
+        x: margin + 2,
+        y: cursorY + 4,
+        size: 8,
+        font: fontBold,
+        color: rgb(0.55, 0.14, 0.14)
+      }
+    );
+    cursorY -= 14;
+  }
 
   const drawStageCard = (title, stageData, accentColor, pendingFallback = 'PENDING') => {
     const remarksLines = wrapText(stageData?.remarks || 'No remarks', 82).slice(0, 2);

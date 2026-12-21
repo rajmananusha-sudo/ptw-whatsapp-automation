@@ -50,11 +50,11 @@
     .container { max-width: 1320px; margin: 0 auto; padding: 16px 20px 48px; }
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-columns: repeat(7, minmax(0, 1fr));
       gap: 10px;
       margin-bottom: 14px;
     }
-    @media (max-width: 1000px) { .kpi-grid { grid-template-columns: repeat(3, 1fr); } }
+    @media (max-width: 1120px) { .kpi-grid { grid-template-columns: repeat(3, 1fr); } }
     @media (max-width: 600px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
     .kpi {
       background: var(--card);
@@ -131,6 +131,7 @@
     .pill-warn { background: rgba(217,119,6,.2); color: #fcd34d; }
     .pill-bad { background: rgba(220,38,38,.2); color: #fca5a5; }
     .pill-info { background: rgba(59,130,246,.2); color: #93c5fd; }
+    .pill-locked { background: rgba(100,116,139,.25); color: #cbd5e1; border: 1px solid rgba(148,163,184,.4); }
     table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
     th, td {
       padding: 10px 8px;
@@ -196,6 +197,7 @@
           <option value="AUTHORISED">Total Authorised</option>
           <option value="FINAL_VALIDATED_OK">Audited OK</option>
           <option value="REJECTED">Rejected / Hold</option>
+          <option value="LOCKED_NO_ACTION">Locked (No Action)</option>
         </select>
       </div>
       <div class="filter-grp" style="flex:1;min-width:180px;">
@@ -309,7 +311,7 @@
         const isCleared = PTWCommon.isAuthorisedStatus(r.overallStatus);
         const s3Badge = r.stage3?.decision
           ? `<span class="pill ${pillForStatus(r.stage3.decision)}">${r.stage3.decision}</span>`
-          : (r.overallStatus === 'AUTHORISED_FOR_WORK' ? `<span class="pill pill-info">OPTIONAL</span>` : `<span class="pill pill-warn">${r.stage3?.status || 'LOCKED'}</span>`);
+          : (r.overallStatus === 'AUTHORISED_FOR_WORK' ? `<span class="pill pill-info">OPTIONAL</span>` : `<span class="pill ${pillForStatus(r.stage3?.status || 'LOCKED')}">${r.stage3?.status || 'LOCKED'}</span>`);
 
         return `
           <tr>
@@ -322,7 +324,10 @@
               <span class="pill pill-info">${r.ptwType}</span><br/>
               <span style="color:var(--muted);font-size:11px;">${fmtTime(r.createdAt)}</span>
             </td>
-            <td><span class="pill ${pillForStatus(r.overallStatus)}">${PTWCommon.friendlyStatusLabel(r.overallStatus)}</span></td>
+            <td>
+              <span class="pill ${pillForStatus(r.overallStatus)}">${PTWCommon.friendlyStatusLabel(r.overallStatus)}</span>
+              ${r.lockedNoAction?.lastMilestone ? `<div style="font-size:10.5px;color:#94a3b8;margin-top:4px;">🔒 ${r.lockedNoAction.lastMilestone}</div>` : ''}
+            </td>
             <td>
               <div class="step-box">
                 <span class="pill ${pillForStatus(r.stage1?.decision || r.stage1?.status)}">${r.stage1?.decision || r.stage1?.status}</span>

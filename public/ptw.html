@@ -110,6 +110,7 @@
     .st-pending { background: rgba(217,119,6,.2); color: #fcd34d; border: 1px solid rgba(217,119,6,.45); }
     .st-ok { background: rgba(22,163,74,.2); color: #86efac; border: 1px solid rgba(22,163,74,.45); }
     .st-bad { background: rgba(220,38,38,.2); color: #fca5a5; border: 1px solid rgba(220,38,38,.45); }
+    .st-locked { background: rgba(100,116,139,.25); color: #cbd5e1; border: 1px solid rgba(148,163,184,.45); }
 
     .pdf-frame {
       width: 100%;
@@ -333,6 +334,7 @@
       if (s.includes('OK') && !s.includes('NOT_OK')) return 'st-ok';
       if (['APPROVED', 'APPROVED FOR WORK', 'AUTHORISED_FOR_WORK'].includes(s)) return 'st-ok';
       if (s.includes('REJECT') || s.includes('NOT_OK') || s === 'NOT OK') return 'st-bad';
+      if (s.includes('LOCKED')) return 'st-locked';
       return 'st-pending';
     }
 
@@ -418,16 +420,29 @@
       let actionHtml = '';
       if (!isStageActive) {
         const curStageObj = stage === 1 ? record.stage1 : stage === 2 ? record.stage2 : record.stage3;
-        actionHtml = `
-          <div class="card">
-            <h2>Stage ${stage} Status</h2>
-            <div class="alert alert-info">
-              This stage is already locked/completed.<br/>
-              <strong>Current Overall Status:</strong> ${record.overallStatus}<br/>
-              ${curStageObj?.actorName ? `<strong>Completed By:</strong> ${curStageObj.actorName} (${curStageObj.decision}) at ${fmtTime(curStageObj.timestamp)}` : ''}
+        if (record.overallStatus === 'LOCKED_NO_ACTION') {
+          actionHtml = `
+            <div class="card">
+              <h2>🔒 Stage ${stage} — Locked for No Action</h2>
+              <div class="alert alert-err">
+                <strong>LOCKED FOR NO ACTION (Same-Day Cutoff Passed)</strong><br/>
+                This PTW was raised on <strong>${record.lockedNoAction?.raisedDate || fmtTime(record.createdAt)}</strong> and was not attended on the same date.<br/>
+                <strong>Frozen Last Milestone:</strong> ${record.lockedNoAction?.lastMilestone || 'Unattended'}
+              </div>
             </div>
-          </div>
-        `;
+          `;
+        } else {
+          actionHtml = `
+            <div class="card">
+              <h2>Stage ${stage} Status</h2>
+              <div class="alert alert-info">
+                This stage is already locked/completed.<br/>
+                <strong>Current Overall Status:</strong> ${record.overallStatus}<br/>
+                ${curStageObj?.actorName ? `<strong>Completed By:</strong> ${curStageObj.actorName} (${curStageObj.decision}) at ${fmtTime(curStageObj.timestamp)}` : ''}
+              </div>
+            </div>
+          `;
+        }
       } else {
         const chipsHtml = stageContacts
           .map(
@@ -509,7 +524,7 @@
         <div class="card">
           <h2>
             <span>Permit Summary</span>
-            <span class="status-pill ${statusPillClass(record.overallStatus)}">${record.overallStatus}</span>
+            <span class="status-pill ${statusPillClass(record.overallStatus)}">${record.overallStatus === 'LOCKED_NO_ACTION' ? 'LOCKED FOR NO ACTION' : record.overallStatus}</span>
           </h2>
           <div class="meta-grid">
             <div class="meta-item"><label>PTW Type</label><div>${record.ptwType}</div></div>
