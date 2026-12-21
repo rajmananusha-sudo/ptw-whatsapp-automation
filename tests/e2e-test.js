@@ -35,7 +35,9 @@ async function runTest() {
     <text x="28" y="110" font-family="Arial, sans-serif" font-size="16" fill="#111111">Indus ID: UG-999999</text>
     <text x="28" y="145" font-family="Arial, sans-serif" font-size="16" fill="#111111">PTW Number (Auto-generated):</text>
     <text x="28" y="175" font-family="Arial, sans-serif" font-size="16" font-weight="bold" fill="#111111">IIUL/Height/Tesla/December/2026/031</text>
+    <text x="28" y="210" font-family="Arial, sans-serif" font-size="16" fill="#111111">Site Supervisor Name: Mugambe</text>
     <text x="520" y="145" font-family="Arial, sans-serif" font-size="16" fill="#111111">Country: Uganda</text>
+    <text x="520" y="210" font-family="Arial, sans-serif" font-size="16" fill="#111111">Site Supervisor Contact Number: 0772594748</text>
   </svg>`;
   const p1Img = await sharp(Buffer.from(svg)).jpeg({ quality: 92 }).toBuffer();
   const pdfDoc = await PDFDocument.create();
@@ -75,9 +77,13 @@ async function runTest() {
   assert(rec && rec.id, 'Record should be created');
   assert.strictEqual(rec.ptwType, 'Height PTW');
   assert.strictEqual(rec.ptwRefNumber, 'IIUL/Height/Tesla/December/2026/031', 'PTW Reference Number should be extracted from Page 1');
+  assert.strictEqual(rec.supervisorName, 'Mugambe', 'Site Supervisor Name should be extracted from Page 1');
+  assert.strictEqual(rec.supervisorPhone, '+256772594748', 'Site Supervisor Contact should normalize to +256...');
   assert.strictEqual(rec.overallStatus, 'PENDING_STAGE1');
   assert.strictEqual(sentMessages.length, 1);
   assert.strictEqual(sentMessages[0].count, 2, 'Stage 1 should notify 2 Approvers');
+  assert.strictEqual(sentMessages[0].pdfPath, null, 'WhatsApp stage alert must not attach separate PDF');
+  assert(sentMessages[0].text.includes('+256772594748'), 'WhatsApp alert must include supervisor phone');
 
   // 2. Stage 1 Approve -> embeds Stage 1 & triggers Stage 2
   const s1Res = await workflow.submitStage(rec.stage1.token, {
@@ -90,6 +96,8 @@ async function runTest() {
   assert.strictEqual(s1Res.overallStatus, 'PENDING_STAGE2');
   assert.strictEqual(sentMessages.length, 2);
   assert.strictEqual(sentMessages[1].count, 4, 'Stage 2 should notify 4 Authorisers');
+  assert.strictEqual(sentMessages[1].pdfPath, null, 'Stage 2 alert must not attach separate PDF');
+  assert(sentMessages[1].text.includes('+256772594748'), 'Stage 2 alert must include supervisor phone');
 
   // 3. Stage 2 Authoriser + 2 photos -> embeds 2 photos & triggers Stage 3 separate link
   const s2Img1 = path.join(tmpRoot, 's2_1.jpg');

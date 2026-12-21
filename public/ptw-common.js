@@ -51,7 +51,7 @@
   }
 
   function isRejectedOrHold(status) {
-    return ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(status);
+    return ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK', 'LOCKED_NO_ACTION'].includes(status);
   }
 
   function matchesStatusFilter(record, statusFilter) {
@@ -84,8 +84,7 @@
       pendingStage2: baseFilteredRecords.filter((r) => r.overallStatus === 'PENDING_STAGE2').length,
       totalAuthorised: baseFilteredRecords.filter((r) => isAuthorisedStatus(r.overallStatus)).length,
       auditedOk: baseFilteredRecords.filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK').length,
-      rejectedOrHold: baseFilteredRecords.filter((r) => isRejectedOrHold(r.overallStatus)).length,
-      lockedNoAction: baseFilteredRecords.filter((r) => r.overallStatus === 'LOCKED_NO_ACTION').length
+      rejectedOrHold: baseFilteredRecords.filter((r) => isRejectedOrHold(r.overallStatus)).length
     };
   }
 
@@ -96,8 +95,7 @@
       { key: 'PENDING_STAGE2', label: 'Pending Authoriser', value: counts.pendingStage2, color: '#fdba74', hint: 'Click to view Stage 2 pending' },
       { key: 'AUTHORISED', label: 'Total Authorised', value: counts.totalAuthorised, color: '#86efac', hint: 'Click to view all Authorised' },
       { key: 'FINAL_VALIDATED_OK', label: 'Audited OK', value: counts.auditedOk, color: '#93c5fd', hint: 'Click to view Audited OK' },
-      { key: 'REJECTED', label: 'Rejected / Hold', value: counts.rejectedOrHold, color: '#fca5a5', hint: 'Click to view Rejected / Hold' },
-      { key: 'LOCKED_NO_ACTION', label: 'Locked (No Action)', value: counts.lockedNoAction, color: '#cbd5e1', hint: 'Unattended same day — frozen' }
+      { key: 'REJECTED', label: 'Rejected / Hold', value: counts.rejectedOrHold, color: '#fca5a5', hint: 'Rejected, Not OK & Locked (No Action)' }
     ];
 
     containerEl.innerHTML = cards

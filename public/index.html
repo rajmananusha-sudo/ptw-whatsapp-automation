@@ -60,11 +60,11 @@
     }
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(7, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: 10px;
       margin-bottom: 16px;
     }
-    @media (max-width: 1120px) { .kpi-grid { grid-template-columns: repeat(3, 1fr); } }
+    @media (max-width: 1000px) { .kpi-grid { grid-template-columns: repeat(3, 1fr); } }
     .kpi {
       background: var(--card);
       border: 1px solid var(--border);
@@ -283,8 +283,8 @@
           <option value="PENDING_STAGE2">Pending Authoriser</option>
           <option value="AUTHORISED">Total Authorised</option>
           <option value="FINAL_VALIDATED_OK">Audited OK</option>
-          <option value="REJECTED">Rejected / Hold</option>
-          <option value="LOCKED_NO_ACTION">Locked (No Action)</option>
+          <option value="REJECTED">Rejected / Hold (incl. Locked)</option>
+          <option value="LOCKED_NO_ACTION">Locked (No Action Only)</option>
         </select>
       </div>
       <div class="filter-grp" style="flex:1;min-width:170px;">
@@ -550,6 +550,7 @@
               <strong class="mono" style="color:#93c5fd;">${r.ptwRefNumber || r.id}</strong><br/>
               <strong>${r.siteId}</strong> — ${r.siteName}<br/>
               <span style="color:var(--muted);font-size:11px;">${r.country} • ${fmtTime(r.createdAt)}</span>
+              ${(r.supervisorName || r.supervisorPhone) ? `<div style="font-size:11px;color:#cbd5e1;margin-top:3px;">👷 ${r.supervisorName || 'Supervisor'}${r.supervisorPhone ? ` • <a href="tel:${r.supervisorPhone}" style="color:#86efac;text-decoration:none;font-weight:700;">📞 ${r.supervisorPhone}</a>` : ''}</div>` : ''}
             </td>
             <td>
               <span class="pill pill-info">${r.ptwType}</span><br/>

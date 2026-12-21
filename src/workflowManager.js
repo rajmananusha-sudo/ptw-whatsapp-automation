@@ -6,7 +6,7 @@ const { classifyPtwFile, parseSiteMetadata, normalizePhone, getSiteTimeZone, get
 const { ORIGINALS_DIR, UPLOADS_DIR, WORKING_DIR } = require('./store');
 const { generateStampedPdf, formatDisplayTime } = require('./pdfEngine');
 const { generateExcelReport } = require('./excelEngine');
-const { extractPtwRefFromPdf, extractPtwRefFromFilename, normalizePtwRefMatch } = require('./pdfRefExtractor');
+const { extractPtwRefFromPdf, extractPtwHeaderDetailsFromPdf, extractPtwRefFromFilename, normalizePtwRefMatch } = require('./pdfRefExtractor');
 const {
   pushCloudPdfOverwrite,
   pushCloudExcel,
@@ -443,7 +443,8 @@ class WorkflowManager {
       fs.copyFileSync(filePath, originalLocalPath);
 
       const meta = parseSiteMetadata(filePath, this.watchDir);
-      const ptwRefNumber = (await extractPtwRefFromPdf(originalLocalPath, meta.fileName)) || id;
+      const headerDetails = await extractPtwHeaderDetailsFromPdf(originalLocalPath, meta.fileName, meta.country);
+      const ptwRefNumber = headerDetails.ptwRefNumber || id;
       const ptwKey = this.normalizePtwKey(ptwRefNumber);
 
       if (ptwKey && this.processingPtwKeys.has(ptwKey)) {
@@ -483,6 +484,9 @@ class WorkflowManager {
           country: meta.country,
           siteId: meta.siteId,
           siteName: meta.siteName,
+          supervisorName: headerDetails.supervisorName || '',
+          supervisorPhone: headerDetails.supervisorPhone || '',
+          supervisorChecked: true,
           fileName: meta.fileName,
           relativePath: meta.relativePath,
           drivePath: filePath,
@@ -624,7 +628,8 @@ class WorkflowManager {
     fs.writeFileSync(originalLocalPath, pdfBuffer);
 
     const parsedMeta = parseSiteMetadata(path.join(country || 'Uganda', siteId || 'UG-Unknown', fileName), '');
-    const ptwRefNumber = (await extractPtwRefFromPdf(originalLocalPath, fileName)) || id;
+    const headerDetails = await extractPtwHeaderDetailsFromPdf(originalLocalPath, fileName, country || parsedMeta.country || 'Uganda');
+    const ptwRefNumber = headerDetails.ptwRefNumber || id;
     const ptwKey = this.normalizePtwKey(ptwRefNumber);
 
     if (ptwKey && this.processingPtwKeys.has(ptwKey)) {
@@ -661,6 +666,9 @@ class WorkflowManager {
         country: country || parsedMeta.country || 'Uganda',
         siteId: siteId || parsedMeta.siteId,
         siteName: siteName || parsedMeta.siteName,
+        supervisorName: headerDetails.supervisorName || '',
+        supervisorPhone: headerDetails.supervisorPhone || '',
+        supervisorChecked: true,
         fileName,
         relativePath: `${country || 'Uganda'}/${siteId || parsedMeta.siteId}/${fileName}`,
         drivePath: `gdrive://${driveFileId || fileName}`,
@@ -708,52 +716,71 @@ class WorkflowManager {
     return `${this.tunnel.getPublicBaseUrl()}/ptw/${token}`;
   }
 
+  async ensureSupervisorMetadata(record) {
+    if (!record || record.supervisorPhone || record.supervisorChecked) return record;
+    record.supervisorChecked = true;
+    try {
+      await this.ensureLocalAssets(record);
+      const pdfPath =
+        record.originalLocalPath && fs.existsSync(record.originalLocalPath)
+          ? record.originalLocalPath
+          : record.workingPdfPath;
+      if (pdfPath && fs.existsSync(pdfPath)) {
+        const details = await extractPtwHeaderDetailsFromPdf(pdfPath, record.fileName, record.country || 'Uganda');
+        if (details.supervisorName && !record.supervisorName) {
+          record.supervisorName = details.supervisorName;
+        }
+        if (details.supervisorPhone && !record.supervisorPhone) {
+          record.supervisorPhone = details.supervisorPhone;
+        }
+      }
+    } catch (err) {
+      this.store.addLog('warn', `Supervisor metadata lookup warning for ${record.id}: ${err.message}`);
+    }
+    this.store.saveRecord(record);
+    return record;
+  }
+
   buildWhatsAppMessage(record, stage) {
     const token =
       stage === 1 ? record.stage1.token : stage === 2 ? record.stage2.token : record.stage3.token;
     const link = this.buildStageUrl(token);
     const displayRef = record.ptwRefNumber || record.id;
+    const supDisplay = [record.supervisorName, record.supervisorPhone].filter(Boolean).join(' • ');
+    const supLine = supDisplay ? `*Site Supervisor:* ${supDisplay}` : null;
 
     if (stage === 1) {
       return [
-        `🛡️ *NEW PTW APPROVAL REQUIRED (Stage 1/3)*`,
-        `*PTW Ref No:* ${displayRef}`,
-        `*Permit Type:* ${record.ptwType}`,
-        `*Site:* ${record.siteId} — ${record.siteName} (${record.country})`,
-        `*Report:* ${record.fileName}`,
-        ``,
+        `🛡️ *PTW Stage 1 Approval*`,
+        `*Ref:* ${displayRef}`,
+        `*Site:* ${record.siteId} — ${record.siteName} (${record.ptwType})`,
+        supLine,
         `👉 *View PDF & Approve / Reject:*`,
-        link,
-        ``,
-        `_First Approver response updates the PDF & triggers Stage 2 Authoriser._`
-      ].join('\n');
+        link
+      ].filter(Boolean).join('\n');
     }
 
     if (stage === 2) {
       return [
-        `⚠️ *PTW AUTHORISATION REQUIRED + 2 PICS (Stage 2/3)*`,
-        `*PTW Ref No:* ${displayRef}`,
-        `*Permit Type:* ${record.ptwType}`,
-        `*Site:* ${record.siteId} — ${record.siteName}`,
-        `*Stage 1 Approved By:* ${record.stage1.actorName} (${record.stage1.actorRole}) at ${formatDisplayTime(record.stage1.timestamp)}`,
-        ``,
-        `📸 *View PDF, Upload 2 Verification Pics & Approve/Reject for Work:*`,
+        `⚠️ *PTW Stage 2 Authorisation (+2 Pics)*`,
+        `*Ref:* ${displayRef}`,
+        `*Site:* ${record.siteId} — ${record.siteName} (${record.ptwType})`,
+        `*Stage 1 Approved:* ${record.stage1.actorName}`,
+        supLine,
+        `📸 *View PDF & Authorise:*`,
         link
-      ].join('\n');
+      ].filter(Boolean).join('\n');
     }
 
     return [
-      `✅ *OPTIONAL PTW AUDIT VALIDATION + 2 PICS (Stage 3)*`,
-      `*PTW Ref No:* ${displayRef}`,
-      `*Permit Type:* ${record.ptwType}`,
-      `*Site:* ${record.siteId} — ${record.siteName}`,
-      `*Status:* Authorised for Work (Mandatory Stage 2 Complete)`,
-      `*Stage 1 Approver:* ${record.stage1.actorName} (${record.stage1.actorRole})`,
-      `*Stage 2 Authoriser:* ${record.stage2.actorName} (${record.stage2.actorRole}) — ${record.stage2.decision}`,
-      ``,
-      `📋 *Optional Auditor Validation Link (Capture 2 Images & OK / Not OK):*`,
+      `✅ *PTW Stage 3 Audit (Optional +2 Pics)*`,
+      `*Ref:* ${displayRef}`,
+      `*Site:* ${record.siteId} — ${record.siteName} (${record.ptwType})`,
+      `*Authorised By:* ${record.stage2.actorName}`,
+      supLine,
+      `📋 *View PDF & Validate:*`,
       link
-    ].join('\n');
+    ].filter(Boolean).join('\n');
   }
 
   dedupeContacts(...groups) {
@@ -804,15 +831,14 @@ class WorkflowManager {
   }
 
   async dispatchStageNotifications(record, stage) {
+    await this.ensureSupervisorMetadata(record);
     const contacts = this.store.getContacts();
     const list =
       stage === 1 ? contacts.approvers : stage === 2 ? contacts.authorisers : contacts.validators;
 
     const msg = this.buildWhatsAppMessage(record, stage);
-    const pdfToAttach =
-      stage === 1 ? record.originalLocalPath : record.workingPdfPath || record.originalLocalPath;
-
-    const results = await this.whatsapp.broadcastToContacts(list, msg, pdfToAttach, record.fileName);
+    // Do not attach a separate PDF file; users open/view the PDF directly inside the portal link
+    const results = await this.whatsapp.broadcastToContacts(list, msg, null, null);
 
     const stageObj = stage === 1 ? record.stage1 : stage === 2 ? record.stage2 : record.stage3;
     stageObj.notifications = results;
@@ -1159,6 +1185,15 @@ class WorkflowManager {
           rec.siteName = cleanMeta.siteName;
           changed = true;
         }
+      }
+
+      if (
+        ['PENDING_STAGE1', 'PENDING_STAGE2'].includes(rec.overallStatus) &&
+        !rec.supervisorPhone &&
+        !rec.supervisorChecked
+      ) {
+        await this.ensureSupervisorMetadata(rec);
+        if (rec.supervisorPhone || rec.supervisorName) updatedCount++;
       }
 
       if (changed) {

@@ -531,7 +531,19 @@
             <div class="meta-item"><label>Site ID</label><div>${record.siteId}</div></div>
             <div class="meta-item"><label>Site Name</label><div>${record.siteName}</div></div>
             <div class="meta-item"><label>Detected At</label><div>${fmtTime(record.createdAt)}</div></div>
+            ${(record.supervisorName || record.supervisorPhone) ? `
+              <div class="meta-item"><label>Site Supervisor</label><div>${record.supervisorName || '-'}</div></div>
+              <div class="meta-item">
+                <label>Supervisor Contact (Tap to Call)</label>
+                <div>${record.supervisorPhone ? `<a href="tel:${record.supervisorPhone}" style="color:#86efac;text-decoration:none;font-weight:700;">📞 ${record.supervisorPhone}</a>` : '-'}</div>
+              </div>
+            ` : ''}
           </div>
+          ${record.supervisorPhone ? `
+            <div class="btn-row">
+              <a class="btn btn-green" href="tel:${record.supervisorPhone}">📞 Call Site Supervisor (${record.supervisorName || record.supervisorPhone})</a>
+            </div>
+          ` : ''}
         </div>
 
         <div class="card">

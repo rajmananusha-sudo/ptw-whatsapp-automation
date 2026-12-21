@@ -100,7 +100,7 @@ app.get('/api/status', (req, res) => {
     ).length,
     finalOk: records.filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK').length,
     rejectedOrHold: records.filter((r) =>
-      ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)
+      ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK', 'LOCKED_NO_ACTION'].includes(r.overallStatus)
     ).length,
     lockedNoAction: records.filter((r) => r.overallStatus === 'LOCKED_NO_ACTION').length
   };
@@ -215,6 +215,8 @@ function sanitizeFieldRecord(r) {
     country: r.country,
     siteId: r.siteId,
     siteName: r.siteName,
+    supervisorName: r.supervisorName || '',
+    supervisorPhone: r.supervisorPhone || '',
     fileName: r.fileName,
     overallStatus: r.overallStatus,
     lockedNoAction: r.lockedNoAction || null,
@@ -401,6 +403,7 @@ app.get('/api/ptw/token/:token', async (req, res) => {
   if (workflow.isSameDayExpired(record)) {
     await workflow.lockSingleRecord(record).catch(() => {});
   }
+  await workflow.ensureSupervisorMetadata(record).catch(() => {});
   const contacts = store.getContacts();
   const stageContacts =
     stage === 1 ? contacts.approvers : stage === 2 ? contacts.authorisers : contacts.validators;
@@ -426,6 +429,8 @@ app.get('/api/ptw/token/:token', async (req, res) => {
       country: record.country,
       siteId: record.siteId,
       siteName: record.siteName,
+      supervisorName: record.supervisorName || '',
+      supervisorPhone: record.supervisorPhone || '',
       fileName: record.fileName,
       overallStatus: record.overallStatus,
       lockedNoAction: record.lockedNoAction || null,

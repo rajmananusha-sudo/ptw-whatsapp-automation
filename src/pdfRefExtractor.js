@@ -46,22 +46,125 @@ function extractPtwRefFromFilename(fileName) {
   return `${prefix}/${activity}/${partner}/${month}/${year}/${serial}`;
 }
 
-async function extractPtwRefFromPdf(pdfPath, originalFileName = '') {
+function formatCallablePhone(rawPhone, country = 'Uganda') {
+  const raw = String(rawPhone || '').trim();
+  if (!raw) return '';
+  const hasPlus = raw.startsWith('+');
+  const digits = raw.replace(/[^\d]/g, '');
+  if (digits.length < 7 || digits.length > 15) return '';
+
+  if (hasPlus) return `+${digits}`;
+  // Local Uganda 10-digit mobile (e.g. 0772594748 -> +256772594748)
+  if (digits.length === 10 && digits.startsWith('0') && /uganda/i.test(String(country || 'Uganda'))) {
+    return `+256${digits.slice(1)}`;
+  }
+  if (digits.length === 12 && digits.startsWith('256')) {
+    return `+${digits}`;
+  }
+  return digits;
+}
+
+function cleanSupervisorName(raw) {
+  let s = String(raw || '')
+    .replace(/\b(?:Date(?:\s+of\s+Issue)?|Site\s+Supervisor\s+Contact(?:\s+Number)?|Contact\s*(?:No\.?|Number)|Company\s*Type|Country|Description|Work\s*to\s*be\s*Done|PTW\s*Serial|Report\s*Generated)\b.*$/i, '')
+    .replace(/[|_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!s || /^[-–—n/a.]+$/i.test(s) || s.length < 2) return '';
+  return s.slice(0, 80);
+}
+
+function extractSupervisorFromText(text, country = 'Uganda') {
+  const normalized = String(text || '').replace(/\r/g, '\n');
+  if (!normalized.trim()) return { supervisorName: '', supervisorPhone: '' };
+
+  const matchField = (patterns) => {
+    for (const re of patterns) {
+      const m = normalized.match(re);
+      if (m && m[1]) {
+        const val = cleanSupervisorName(m[1]);
+        if (val) return val;
+      }
+    }
+    return '';
+  };
+
+  const matchPhone = (patterns) => {
+    for (const re of patterns) {
+      const m = normalized.match(re);
+      if (m && m[1]) {
+        const formatted = formatCallablePhone(m[1], country);
+        if (formatted) return formatted;
+      }
+    }
+    return '';
+  };
+
+  // Priority 1: Explicit Site Supervisor fields (Height PTW)
+  let supervisorName = matchField([
+    /Site\s+Supervisor\s+Name\s*[:\-]\s*([^\n]+)/i
+  ]);
+  let supervisorPhone = matchPhone([
+    /Site\s+Supervisor\s+Contact(?:\s+Number)?\s*[:\-]\s*([+\d][\d\s\-()]{6,18})/i
+  ]);
+
+  // Priority 2: Permit Raiser (Electrical PTW)
+  if (!supervisorName) {
+    supervisorName = matchField([
+      /(?:Name\s+of\s+Permit\s+Raiser|Permit\s+Raiser\s+Name)\s*[:\-]\s*([^\n]+)/i
+    ]);
+  }
+
+  // Priority 3: ESH Representative Name (Excavation PTW & fallback)
+  if (!supervisorName) {
+    supervisorName = matchField([
+      /ESH\s+Representative\s+Name\s*[:\-]\s*([^\n]+)/i,
+      /(?:Partner|Build\s+Partner)?\s*Supervisor\s+Name\s*[:\-]\s*([^\n]+)/i
+    ]);
+  }
+
+  // Generic Contact No. fallback (Electrical, Excavation, or Height ESH fallback)
+  if (!supervisorPhone) {
+    supervisorPhone = matchPhone([
+      /Contact\s*(?:No\.?|Number)\s*[:\-]\s*([+\d][\d\s\-()]{6,18})/i,
+      /(?:Supervisor|Mobile|Phone)\s*(?:No\.?|Number)?\s*[:\-]\s*([+\d][\d\s\-()]{6,18})/i
+    ]);
+  }
+
+  return { supervisorName, supervisorPhone };
+}
+
+async function extractPtwHeaderDetailsFromPdf(pdfPath, originalFileName = '', country = 'Uganda') {
   const fileFallback = extractPtwRefFromFilename(
     originalFileName || (pdfPath ? path.basename(pdfPath) : '')
   );
-  if (fileFallback) return fileFallback;
+  let ptwRefNumber = fileFallback || null;
+  let supervisorName = '';
+  let supervisorPhone = '';
 
-  if (!pdfPath || !fs.existsSync(pdfPath)) return null;
+  if (!pdfPath || !fs.existsSync(pdfPath)) {
+    return { ptwRefNumber, supervisorName, supervisorPhone };
+  }
   const pdfBytes = fs.readFileSync(pdfPath);
 
-  // 1) Fast path: selectable PDF text (e.g. pdfkit or text PDFs)
+  const applyTextCandidate = (text) => {
+    if (!text) return;
+    if (!ptwRefNumber) {
+      const m = text.replace(/\s+/g, ' ').match(PTW_REF_REGEX);
+      if (m) ptwRefNumber = normalizePtwRefMatch(m[0]);
+    }
+    const sup = extractSupervisorFromText(text, country);
+    if (!supervisorName && sup.supervisorName) supervisorName = sup.supervisorName;
+    if (!supervisorPhone && sup.supervisorPhone) supervisorPhone = sup.supervisorPhone;
+  };
+
+  // 1) Fast path: selectable PDF text
   try {
     const parsed = await pdfParse(pdfBytes, { max: 2 });
-    const text = String(parsed.text || '').replace(/\s+/g, ' ').trim();
-    if (text) {
-      const m = text.match(PTW_REF_REGEX);
-      if (m) return normalizePtwRefMatch(m[0]);
+    const text = String(parsed.text || '').trim();
+    if (text) applyTextCandidate(text);
+    if (ptwRefNumber && supervisorName && supervisorPhone) {
+      return { ptwRefNumber, supervisorName, supervisorPhone };
     }
   } catch {
     // Fallback to stream scan + Page 1 image OCR below
@@ -79,11 +182,13 @@ async function extractPtwRefFromPdf(pdfPath, originalFileName = '') {
         if (stream && stream.contents) {
           let raw = Buffer.from(stream.contents);
           try { raw = zlib.inflateSync(raw); } catch {}
-          const s = raw.toString('latin1').replace(/[()]/g, ' ').replace(/\s+/g, ' ');
-          const m = s.match(PTW_REF_REGEX);
-          if (m) return normalizePtwRefMatch(m[0]);
+          const s = raw.toString('latin1').replace(/[()]/g, ' ');
+          applyTextCandidate(s);
         }
       }
+    }
+    if (ptwRefNumber && supervisorName && supervisorPhone) {
+      return { ptwRefNumber, supervisorName, supervisorPhone };
     }
   } catch {}
 
@@ -91,12 +196,12 @@ async function extractPtwRefFromPdf(pdfPath, originalFileName = '') {
   try {
     const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
     const pages = doc.getPages();
-    if (!pages.length) return fileFallback;
+    if (!pages.length) return { ptwRefNumber, supervisorName, supervisorPhone };
 
     const p1 = pages[0];
     const resources = p1.node.Resources();
     const xObjects = resources ? resources.lookup(PDFName.of('XObject')) : null;
-    if (!xObjects) return fileFallback;
+    if (!xObjects) return { ptwRefNumber, supervisorName, supervisorPhone };
 
     let firstImageBytes = null;
     for (const key of xObjects.keys()) {
@@ -109,57 +214,86 @@ async function extractPtwRefFromPdf(pdfPath, originalFileName = '') {
         }
       }
     }
-    if (!firstImageBytes) return fileFallback;
+    if (!firstImageBytes) return { ptwRefNumber, supervisorName, supervisorPhone };
 
     const meta = await sharp(firstImageBytes).metadata();
-    if (!meta.width || !meta.height) return fileFallback;
+    if (!meta.width || !meta.height) return { ptwRefNumber, supervisorName, supervisorPhone };
 
-    // Crop left column top metadata block (0.49 excludes right-side "Country: Uganda"; fallback to 0.75 if wider)
     const worker = await createWorker('eng');
     try {
-      for (const widthRatio of [0.49, 0.75]) {
-        const cropLeft = 0;
-        const cropTop = Math.round(meta.height * 0.02);
-        const cropWidth = Math.max(100, Math.round(meta.width * widthRatio));
-        const cropHeight = Math.max(100, Math.round(meta.height * 0.30));
+      // Full-width top header (Section 1 contains PTW Number, Site Supervisor, Contact No)
+      const cropTop = Math.round(meta.height * 0.01);
+      const cropHeight = Math.max(120, Math.round(meta.height * 0.36));
+      const fullHeaderPng = await sharp(firstImageBytes)
+        .extract({
+          left: 0,
+          top: cropTop,
+          width: meta.width,
+          height: Math.min(cropHeight, meta.height - cropTop)
+        })
+        .resize({ width: 1400 })
+        .grayscale()
+        .sharpen()
+        .png()
+        .toBuffer();
 
-        const croppedPng = await sharp(firstImageBytes)
-          .extract({
-            left: cropLeft,
-            top: cropTop,
-            width: Math.min(cropWidth, meta.width),
-            height: Math.min(cropHeight, meta.height - cropTop)
-          })
-          .resize({ width: 1100 })
-          .grayscale()
-          .sharpen()
-          .png()
-          .toBuffer();
+      const headerRes = await worker.recognize(fullHeaderPng);
+      const headerText = String(headerRes?.data?.text || '');
+      const sup = extractSupervisorFromText(headerText, country);
+      if (!supervisorName && sup.supervisorName) supervisorName = sup.supervisorName;
+      if (!supervisorPhone && sup.supervisorPhone) supervisorPhone = sup.supervisorPhone;
 
-        const ocrResult = await worker.recognize(croppedPng);
-        const ocrText = String(ocrResult?.data?.text || '').replace(/\s+/g, ' ').trim();
-        const match = ocrText.match(PTW_REF_REGEX);
-        if (match) {
-          const normalized = normalizePtwRefMatch(match[0]);
-          // If OCR had clipped "C " right before partner continuation, prefer clean filename fallback if available
-          if (fileFallback && /\bC\s+[A-Z0-9]+\//i.test(normalized)) {
-            return fileFallback;
+      // If PTW Ref wasn't available from filename, extract it cleanly (0.49 avoids right-column "Country: Uganda")
+      if (!ptwRefNumber) {
+        for (const widthRatio of [0.49, 0.75, 1.0]) {
+          const ocrText =
+            widthRatio === 1.0
+              ? headerText
+              : String(
+                  (
+                    await worker.recognize(
+                      await sharp(firstImageBytes)
+                        .extract({
+                          left: 0,
+                          top: cropTop,
+                          width: Math.max(100, Math.round(meta.width * widthRatio)),
+                          height: Math.min(cropHeight, meta.height - cropTop)
+                        })
+                        .resize({ width: 1100 })
+                        .grayscale()
+                        .sharpen()
+                        .png()
+                        .toBuffer()
+                    )
+                  )?.data?.text || ''
+                );
+          const match = ocrText.replace(/\s+/g, ' ').trim().match(PTW_REF_REGEX);
+          if (match) {
+            ptwRefNumber = normalizePtwRefMatch(match[0]);
+            break;
           }
-          return normalized;
         }
       }
     } finally {
       await worker.terminate().catch(() => {});
     }
   } catch (err) {
-    console.warn('PTW Ref OCR fallback warning:', err.message);
+    console.warn('PTW header OCR fallback warning:', err.message);
   }
 
-  return fileFallback;
+  return { ptwRefNumber, supervisorName, supervisorPhone };
+}
+
+async function extractPtwRefFromPdf(pdfPath, originalFileName = '') {
+  const details = await extractPtwHeaderDetailsFromPdf(pdfPath, originalFileName);
+  return details.ptwRefNumber;
 }
 
 module.exports = {
   extractPtwRefFromPdf,
+  extractPtwHeaderDetailsFromPdf,
+  extractSupervisorFromText,
   extractPtwRefFromFilename,
-  normalizePtwRefMatch
+  normalizePtwRefMatch,
+  formatCallablePhone
 };

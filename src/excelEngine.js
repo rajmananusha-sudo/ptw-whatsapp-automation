@@ -83,10 +83,10 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
   ).length;
   const auditedOk = records.filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK').length;
   const totalClearedToWork = authorisedOnly + auditedOk;
-  const rejectedHold = records.filter((r) =>
-    ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)
-  ).length;
   const lockedNoAction = records.filter((r) => r.overallStatus === 'LOCKED_NO_ACTION').length;
+  const rejectedHold = records.filter((r) =>
+    ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK', 'LOCKED_NO_ACTION'].includes(r.overallStatus)
+  ).length;
 
   const completedDurations = records
     .filter((r) => r.stage2?.decision === 'APPROVED FOR WORK' && r.stage2?.timestamp)
@@ -108,8 +108,8 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
     ['Authorised for Work (Optional Audit Pending)', authorisedOnly, total ? `${Math.round((authorisedOnly / total) * 100)}%` : '0%'],
     ['Optional Audit Completed (OK)', auditedOk, total ? `${Math.round((auditedOk / total) * 100)}%` : '0%'],
     ['Total Cleared for Work (Stage 2+ Authorised)', totalClearedToWork, total ? `${Math.round((totalClearedToWork / total) * 100)}%` : '0%'],
-    ['Rejected / Hold (Not OK)', rejectedHold, total ? `${Math.round((rejectedHold / total) * 100)}%` : '0%'],
-    ['Locked for No Action (Unattended Same Day)', lockedNoAction, total ? `${Math.round((lockedNoAction / total) * 100)}%` : '0%'],
+    ['Rejected / Hold (Not OK & Locked)', rejectedHold, total ? `${Math.round((rejectedHold / total) * 100)}%` : '0%'],
+    ['  ↳ Locked for No Action (Included Above)', lockedNoAction, total ? `${Math.round((lockedNoAction / total) * 100)}%` : '0%'],
     ['Avg Authorisation Turnaround (Minutes to Stage 2)', avgTurnaround, '-']
   ];
 
@@ -134,7 +134,7 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
     'Pending S2',
     'Authorised (S2)',
     'Audited OK (S3)',
-    'Rejected / Not OK',
+    'Rejected / Hold (incl. Locked)',
     'Locked (No Action)'
   ]);
   styleHeaderRow(typeHeader, '0F766E');
@@ -149,7 +149,7 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
       subset.filter((r) => r.overallStatus === 'PENDING_STAGE2').length,
       subset.filter((r) => ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3'].includes(r.overallStatus)).length,
       subset.filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK').length,
-      subset.filter((r) => ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK'].includes(r.overallStatus)).length,
+      subset.filter((r) => ['STAGE1_REJECTED', 'STAGE2_REJECTED', 'STAGE3_NOT_OK', 'LOCKED_NO_ACTION'].includes(r.overallStatus)).length,
       subset.filter((r) => r.overallStatus === 'LOCKED_NO_ACTION').length
     ]);
     row.eachCell((c, idx) => {
@@ -187,6 +187,8 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
     'Country',
     'Site ID',
     'Site Name',
+    'Site Supervisor',
+    'Supervisor Contact',
     'PTW Type',
     'PDF File Name',
     'Overall Status',
@@ -223,6 +225,8 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
       rec.country,
       rec.siteId,
       rec.siteName,
+      rec.supervisorName || '-',
+      rec.supervisorPhone || '-',
       rec.ptwType,
       rec.fileName,
       rec.overallStatus === 'LOCKED_NO_ACTION'
@@ -264,7 +268,7 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
         left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
         right: { style: 'thin', color: { argb: 'FFE2E8F0' } }
       };
-      if ([8, 11, 15, 20].includes(colIdx)) {
+      if ([10, 13, 17, 22].includes(colIdx)) {
         cell.font = { size: 9.5, bold: true };
         cell.fill = {
           type: 'pattern',
@@ -276,7 +280,7 @@ async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_S
   }
 
   trackerSheet.columns = [
-    { width: 38 }, { width: 18 }, { width: 12 }, { width: 14 }, { width: 22 }, { width: 18 },
+    { width: 38 }, { width: 18 }, { width: 12 }, { width: 14 }, { width: 22 }, { width: 20 }, { width: 18 }, { width: 18 },
     { width: 38 }, { width: 22 }, { width: 24 }, { width: 24 },
     { width: 18 }, { width: 22 }, { width: 24 }, { width: 26 },
     { width: 20 }, { width: 22 }, { width: 24 }, { width: 14 }, { width: 26 },
