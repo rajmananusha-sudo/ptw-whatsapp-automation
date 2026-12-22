@@ -73,6 +73,7 @@ class WorkflowManager {
     this.processingPaths = new Set();
     this.processingPtwKeys = new Set();
     this.excelQueue = Promise.resolve();
+    this.cloudIntakeQueue = Promise.resolve();
   }
 
   normalizeDriveKey(filePath) {
@@ -210,7 +211,7 @@ class WorkflowManager {
     return record;
   }
 
-  async lockExpiredPendingPtws(nowDate = new Date()) {
+  async lockExpiredPendingPtws(nowDate = new Date(), { backgroundSync = false } = {}) {
     if (this.isLockSweepRunning) return [];
     this.isLockSweepRunning = true;
     const lockedRecords = [];
@@ -226,12 +227,20 @@ class WorkflowManager {
         );
       }
 
-      for (const rec of lockedRecords) {
-        await this.syncLockedPdf(rec);
-      }
-
       if (lockedRecords.length > 0) {
-        await this.refreshExcel();
+        const runSync = async () => {
+          for (const rec of lockedRecords) {
+            await this.syncLockedPdf(rec);
+          }
+          await this.refreshExcel();
+        };
+        if (backgroundSync) {
+          setImmediate(() => {
+            runSync().catch(() => {});
+          });
+        } else {
+          await runSync();
+        }
       }
       return lockedRecords;
     } finally {
@@ -240,19 +249,23 @@ class WorkflowManager {
   }
 
   async start() {
-    await this.reextractBadRefs().catch((err) => {
-      this.store.addLog('warn', `Ref backfill warning: ${err.message}`);
-    });
     await this.deduplicateExistingRecords().catch((err) => {
       this.store.addLog('warn', `Dedup cleanup warning: ${err.message}`);
     });
-    await this.lockExpiredPendingPtws().catch((err) => {
+    await this.lockExpiredPendingPtws(new Date(), { backgroundSync: true }).catch((err) => {
       this.store.addLog('warn', `Same-day lock sweep warning: ${err.message}`);
     });
 
+    // Defer OCR metadata backfill after startup so Render /healthz stays instant
+    setTimeout(() => {
+      this.reextractBadRefs().catch((err) => {
+        this.store.addLog('warn', `Ref backfill warning: ${err.message}`);
+      });
+    }, 8000);
+
     // Run same-day expiry check every 60s in both local Drive and Cloud Bridge modes
     this.lockSweepTimer = setInterval(() => {
-      this.lockExpiredPendingPtws().catch((err) => {
+      this.lockExpiredPendingPtws(new Date(), { backgroundSync: true }).catch((err) => {
         this.store.addLog('error', `Same-day lock sweep error: ${err.message}`);
       });
     }, 60 * 1000);
@@ -606,7 +619,13 @@ class WorkflowManager {
     return { skipped: true, duplicate: true, record: existing };
   }
 
-  async handleCloudIntake({ driveFileId, fileName, country, siteId, siteName, pdfBuffer }) {
+  handleCloudIntake(params) {
+    const task = this.cloudIntakeQueue.then(() => this._processCloudIntake(params));
+    this.cloudIntakeQueue = task.catch(() => {});
+    return task;
+  }
+
+  async _processCloudIntake({ driveFileId, fileName, country, siteId, siteName, pdfBuffer }) {
     if (!fileName || !pdfBuffer) {
       throw new Error('fileName and pdfBuffer are required');
     }

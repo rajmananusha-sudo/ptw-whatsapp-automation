@@ -7,6 +7,7 @@ const ExcelJS = require('exceljs');
 const { Store } = require('../src/store');
 const { classifyPtwFile } = require('../src/config');
 const { WorkflowManager } = require('../src/workflowManager');
+const { shutdownOcrWorker } = require('../src/pdfRefExtractor');
 
 async function makeDummyImage(outPath, color) {
   await sharp({
@@ -274,6 +275,7 @@ async function runTest() {
   }
   store.save();
   fs.rmSync(tmpRoot, { recursive: true, force: true });
+  await shutdownOcrWorker();
 
   console.log('E2E WORKFLOW TEST PASSED:', {
     ptwId: rec.id,

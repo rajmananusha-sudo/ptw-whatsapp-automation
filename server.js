@@ -1,3 +1,6 @@
+if (!process.env.UV_THREADPOOL_SIZE) {
+  process.env.UV_THREADPOOL_SIZE = '2';
+}
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
@@ -254,8 +257,8 @@ function sanitizeFieldRecord(r) {
   };
 }
 
-app.get('/api/field/ptws', async (req, res) => {
-  await workflow.lockExpiredPendingPtws().catch(() => {});
+app.get('/api/field/ptws', (req, res) => {
+  workflow.lockExpiredPendingPtws(new Date(), { backgroundSync: true }).catch(() => {});
   res.json(store.getAllRecords().map(sanitizeFieldRecord));
 });
 
@@ -266,8 +269,8 @@ app.get('/api/field/ptws/:id/pdf', async (req, res) => {
   await streamRecordPdf(rec, res, dl);
 });
 
-app.get('/api/ptws', async (req, res) => {
-  await workflow.lockExpiredPendingPtws().catch(() => {});
+app.get('/api/ptws', (req, res) => {
+  workflow.lockExpiredPendingPtws(new Date(), { backgroundSync: true }).catch(() => {});
   res.json(store.getAllRecords().map(decorateRecord));
 });
 
@@ -401,9 +404,16 @@ app.get('/api/ptw/token/:token', async (req, res) => {
 
   const { stage, record } = resolved;
   if (workflow.isSameDayExpired(record)) {
-    await workflow.lockSingleRecord(record).catch(() => {});
+    workflow.applyLockNoActionToRecord(record, new Date());
+    setImmediate(() => {
+      workflow.syncLockedPdf(record).then(() => workflow.refreshExcel()).catch(() => {});
+    });
   }
-  await workflow.ensureSupervisorMetadata(record).catch(() => {});
+  if (!record.supervisorPhone && !record.supervisorChecked) {
+    setImmediate(() => {
+      workflow.ensureSupervisorMetadata(record).catch(() => {});
+    });
+  }
   const contacts = store.getContacts();
   const stageContacts =
     stage === 1 ? contacts.approvers : stage === 2 ? contacts.authorisers : contacts.validators;
@@ -516,6 +526,17 @@ const server = app.listen(PORT, async () => {
   await workflow.start();
   await whatsapp.connect();
 });
+
+// Log main-thread event-loop stalls (>2s) to aid diagnostics without blocking /healthz
+let lastBeat = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  const lag = now - lastBeat - 2000;
+  lastBeat = now;
+  if (lag > 2000) {
+    console.warn(`[EventLoopLag] ${lag}ms stall detected at ${new Date(now).toISOString()}`);
+  }
+}, 2000).unref();
 
 process.on('unhandledRejection', (err) => {
   console.error('Unhandled promise rejection:', err);

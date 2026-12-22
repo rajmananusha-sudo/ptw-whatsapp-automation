@@ -8,6 +8,52 @@ sharp.cache(false);
 const { PDFDocument, PDFName, PDFRawStream } = require('pdf-lib');
 const { createWorker } = require('tesseract.js');
 
+let ocrQueue = Promise.resolve();
+let sharedOcrWorker = null;
+let sharedOcrIdleTimer = null;
+
+function yieldLoop(ms = 10) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function enqueueOcr(fn) {
+  const run = ocrQueue.then(fn, fn);
+  ocrQueue = run.catch(() => {});
+  return run;
+}
+
+async function getSharedOcrWorker() {
+  if (sharedOcrIdleTimer) {
+    clearTimeout(sharedOcrIdleTimer);
+    sharedOcrIdleTimer = null;
+  }
+  if (!sharedOcrWorker) {
+    sharedOcrWorker = await createWorker('eng');
+  }
+  return sharedOcrWorker;
+}
+
+function scheduleOcrWorkerCleanup() {
+  if (sharedOcrIdleTimer) clearTimeout(sharedOcrIdleTimer);
+  sharedOcrIdleTimer = setTimeout(() => {
+    const w = sharedOcrWorker;
+    sharedOcrWorker = null;
+    sharedOcrIdleTimer = null;
+    if (w) w.terminate().catch(() => {});
+  }, 45000);
+  if (sharedOcrIdleTimer.unref) sharedOcrIdleTimer.unref();
+}
+
+async function shutdownOcrWorker() {
+  if (sharedOcrIdleTimer) {
+    clearTimeout(sharedOcrIdleTimer);
+    sharedOcrIdleTimer = null;
+  }
+  const w = sharedOcrWorker;
+  sharedOcrWorker = null;
+  if (w) await w.terminate().catch(() => {});
+}
+
 const PTW_REF_REGEX =
   /\b[Il1|]{1,3}[UZN]L\s*\/\s*(?:Height|Excavation|Electrical)\s*\/?[\s\S]*?\/\s*[A-Za-z]+\s*\/\s*\d{4}\s*\/\s*\d{1,5}/i;
 
@@ -170,15 +216,16 @@ async function extractPtwHeaderDetailsFromPdf(pdfPath, originalFileName = '', co
     // Fallback to stream scan + Page 1 image OCR below
   }
 
-  // 1b) Fallback: inspect Page 1 content streams directly via pdf-lib
+  // 1b) Fallback: inspect Page 1 content streams directly via pdf-lib (load once)
+  let loadedDoc = null;
   try {
-    const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
-    const pages = doc.getPages();
+    loadedDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+    const pages = loadedDoc.getPages();
     if (pages.length) {
       const contents = pages[0].node.Contents();
       const refs = contents ? (typeof contents.asArray === 'function' ? contents.asArray() : [contents]) : [];
       for (const ref of refs) {
-        const stream = doc.context.lookup(ref);
+        const stream = loadedDoc.context.lookup(ref);
         if (stream && stream.contents) {
           let raw = Buffer.from(stream.contents);
           try { raw = zlib.inflateSync(raw); } catch {}
@@ -192,9 +239,9 @@ async function extractPtwHeaderDetailsFromPdf(pdfPath, originalFileName = '', co
     }
   } catch {}
 
-  // 2) OCR path: jsPDF canvas-rendered PDFs store Page 1 as an embedded XObject image
+  // 2) Serialized OCR path: jsPDF canvas-rendered PDFs store Page 1 as an embedded XObject image
   try {
-    const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+    const doc = loadedDoc || (await PDFDocument.load(pdfBytes, { ignoreEncryption: true }));
     const pages = doc.getPages();
     if (!pages.length) return { ptwRefNumber, supervisorName, supervisorPhone };
 
@@ -216,14 +263,12 @@ async function extractPtwHeaderDetailsFromPdf(pdfPath, originalFileName = '', co
     }
     if (!firstImageBytes) return { ptwRefNumber, supervisorName, supervisorPhone };
 
-    const meta = await sharp(firstImageBytes).metadata();
-    if (!meta.width || !meta.height) return { ptwRefNumber, supervisorName, supervisorPhone };
+    await enqueueOcr(async () => {
+      const meta = await sharp(firstImageBytes).metadata();
+      if (!meta.width || !meta.height) return;
 
-    const worker = await createWorker('eng');
-    try {
-      // Full-width top header (Section 1 contains PTW Number, Site Supervisor, Contact No)
       const cropTop = Math.round(meta.height * 0.01);
-      const cropHeight = Math.max(120, Math.round(meta.height * 0.36));
+      const cropHeight = Math.max(120, Math.round(meta.height * 0.35));
       const fullHeaderPng = await sharp(firstImageBytes)
         .extract({
           left: 0,
@@ -231,52 +276,48 @@ async function extractPtwHeaderDetailsFromPdf(pdfPath, originalFileName = '', co
           width: meta.width,
           height: Math.min(cropHeight, meta.height - cropTop)
         })
-        .resize({ width: 1400 })
+        .resize({ width: 1000 })
         .grayscale()
         .sharpen()
         .png()
         .toBuffer();
 
-      const headerRes = await worker.recognize(fullHeaderPng);
-      const headerText = String(headerRes?.data?.text || '');
-      const sup = extractSupervisorFromText(headerText, country);
-      if (!supervisorName && sup.supervisorName) supervisorName = sup.supervisorName;
-      if (!supervisorPhone && sup.supervisorPhone) supervisorPhone = sup.supervisorPhone;
+      await yieldLoop(20);
+      const worker = await getSharedOcrWorker();
+      try {
+        const headerRes = await worker.recognize(fullHeaderPng);
+        const headerText = String(headerRes?.data?.text || '');
+        const sup = extractSupervisorFromText(headerText, country);
+        if (!supervisorName && sup.supervisorName) supervisorName = sup.supervisorName;
+        if (!supervisorPhone && sup.supervisorPhone) supervisorPhone = sup.supervisorPhone;
 
-      // If PTW Ref wasn't available from filename, extract it cleanly (0.49 avoids right-column "Country: Uganda")
-      if (!ptwRefNumber) {
-        for (const widthRatio of [0.49, 0.75, 1.0]) {
-          const ocrText =
-            widthRatio === 1.0
-              ? headerText
-              : String(
-                  (
-                    await worker.recognize(
-                      await sharp(firstImageBytes)
-                        .extract({
-                          left: 0,
-                          top: cropTop,
-                          width: Math.max(100, Math.round(meta.width * widthRatio)),
-                          height: Math.min(cropHeight, meta.height - cropTop)
-                        })
-                        .resize({ width: 1100 })
-                        .grayscale()
-                        .sharpen()
-                        .png()
-                        .toBuffer()
-                    )
-                  )?.data?.text || ''
-                );
-          const match = ocrText.replace(/\s+/g, ' ').trim().match(PTW_REF_REGEX);
-          if (match) {
-            ptwRefNumber = normalizePtwRefMatch(match[0]);
-            break;
+        if (!ptwRefNumber) {
+          const directMatch = headerText.replace(/\s+/g, ' ').trim().match(PTW_REF_REGEX);
+          if (directMatch) {
+            ptwRefNumber = normalizePtwRefMatch(directMatch[0]);
+          } else {
+            await yieldLoop(20);
+            const leftPng = await sharp(firstImageBytes)
+              .extract({
+                left: 0,
+                top: cropTop,
+                width: Math.max(100, Math.round(meta.width * 0.52)),
+                height: Math.min(cropHeight, meta.height - cropTop)
+              })
+              .resize({ width: 950 })
+              .grayscale()
+              .sharpen()
+              .png()
+              .toBuffer();
+            const leftText = String((await worker.recognize(leftPng))?.data?.text || '');
+            const leftMatch = leftText.replace(/\s+/g, ' ').trim().match(PTW_REF_REGEX);
+            if (leftMatch) ptwRefNumber = normalizePtwRefMatch(leftMatch[0]);
           }
         }
+      } finally {
+        scheduleOcrWorkerCleanup();
       }
-    } finally {
-      await worker.terminate().catch(() => {});
-    }
+    });
   } catch (err) {
     console.warn('PTW header OCR fallback warning:', err.message);
   }
@@ -295,5 +336,6 @@ module.exports = {
   extractSupervisorFromText,
   extractPtwRefFromFilename,
   normalizePtwRefMatch,
-  formatCallablePhone
+  formatCallablePhone,
+  shutdownOcrWorker
 };

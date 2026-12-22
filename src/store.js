@@ -33,6 +33,8 @@ class Store {
   constructor() {
     this.state = this.load();
     this.cloudSaveTimer = null;
+    this.diskSaveTimer = null;
+    this.pendingJson = null;
   }
 
   async restoreFromCloudIfEmpty() {
@@ -106,20 +108,47 @@ class Store {
     return defaultState();
   }
 
-  save() {
-    const tmp = `${DB_FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), 'utf8');
-    fs.renameSync(tmp, DB_FILE);
+  scheduleCloudSync(jsonSnapshot) {
+    if (!getCloudSyncUrl()) return;
+    clearTimeout(this.cloudSaveTimer);
+    this.cloudSaveTimer = setTimeout(() => {
+      try {
+        const dbJson = jsonSnapshot || JSON.stringify(this.state);
+        saveCloudState({ dbJson }).catch(() => {});
+      } catch {}
+    }, 3000);
+  }
 
-    if (getCloudSyncUrl()) {
-      clearTimeout(this.cloudSaveTimer);
-      this.cloudSaveTimer = setTimeout(() => {
-        try {
-          const dbJson = fs.readFileSync(DB_FILE, 'utf8');
-          saveCloudState({ dbJson }).catch(() => {});
-        } catch {}
-      }, 2500);
+  save({ deferDisk = false } = {}) {
+    const json = JSON.stringify(this.state);
+    if (deferDisk) {
+      this.pendingJson = json;
+      if (!this.diskSaveTimer) {
+        this.diskSaveTimer = setTimeout(async () => {
+          this.diskSaveTimer = null;
+          const payload = this.pendingJson;
+          this.pendingJson = null;
+          if (!payload) return;
+          try {
+            const tmp = `${DB_FILE}.tmp`;
+            await fs.promises.writeFile(tmp, payload, 'utf8');
+            await fs.promises.rename(tmp, DB_FILE);
+          } catch {}
+        }, 1200);
+      }
+      this.scheduleCloudSync(json);
+      return;
     }
+
+    if (this.diskSaveTimer) {
+      clearTimeout(this.diskSaveTimer);
+      this.diskSaveTimer = null;
+      this.pendingJson = null;
+    }
+    const tmp = `${DB_FILE}.tmp`;
+    fs.writeFileSync(tmp, json, 'utf8');
+    fs.renameSync(tmp, DB_FILE);
+    this.scheduleCloudSync(json);
   }
 
   addLog(level, message, meta = {}) {
@@ -131,10 +160,10 @@ class Store {
       meta
     };
     this.state.logs.unshift(entry);
-    if (this.state.logs.length > 500) {
-      this.state.logs = this.state.logs.slice(0, 500);
+    if (this.state.logs.length > 200) {
+      this.state.logs = this.state.logs.slice(0, 200);
     }
-    this.save();
+    this.save({ deferDisk: true });
     return entry;
   }
 
