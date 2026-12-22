@@ -413,6 +413,10 @@ app.get('/api/ptw/token/:token', async (req, res) => {
     (stage === 2 && record.overallStatus === 'PENDING_STAGE2') ||
     (stage === 3 && ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3'].includes(record.overallStatus));
 
+  if (isStageActive && (stage === 2 || stage === 3)) {
+    await workflow.ensureStageVideoCallLink(record, stage).catch(() => null);
+  }
+
   const mapPhotoUrl = (photo, stg) => ({
     name: photo.originalName,
     url: `/api/media/${record.id}/stage${stg}/${path.basename(photo.localPath)}`
@@ -451,6 +455,7 @@ app.get('/api/ptw/token/:token', async (req, res) => {
         actorRole: record.stage2?.actorRole,
         timestamp: record.stage2?.timestamp,
         remarks: record.stage2?.remarks,
+        videoCallUrl: record.stage2?.videoCallUrl || null,
         photos: (record.stage2?.photos || []).map((p) => mapPhotoUrl(p, 2))
       },
       stage3: {
@@ -460,10 +465,20 @@ app.get('/api/ptw/token/:token', async (req, res) => {
         actorRole: record.stage3?.actorRole,
         timestamp: record.stage3?.timestamp,
         remarks: record.stage3?.remarks,
+        videoCallUrl: record.stage3?.videoCallUrl || null,
         photos: (record.stage3?.photos || []).map((p) => mapPhotoUrl(p, 3))
       }
     }
   });
+});
+
+app.post('/api/ptw/token/:token/video-call', async (req, res) => {
+  try {
+    const result = await workflow.handleStageVideoCallAction(req.params.token, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
 });
 
 app.get('/api/ptw/token/:token/pdf', async (req, res) => {

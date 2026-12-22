@@ -53,7 +53,17 @@ async function runTest() {
   fs.writeFileSync(pdfDrivePath, sampleBytes);
 
   const sentMessages = [];
+  const directMessages = [];
+  let callCounter = 0;
   const mockWhatsapp = {
+    async createVideoCallLink() {
+      callCounter += 1;
+      return `https://call.whatsapp.com/video/TESTCALL${callCounter}`;
+    },
+    async sendMessageToPhone(phone, text) {
+      directMessages.push({ phone, text });
+      return { ok: true, phone };
+    },
     async broadcastToContacts(contacts, text, pdfPath) {
       sentMessages.push({ count: contacts.length, text, pdfPath });
       return contacts.map((c) => ({ name: c.name, phone: c.phone, ok: true }));
@@ -83,7 +93,12 @@ async function runTest() {
   assert.strictEqual(sentMessages.length, 1);
   assert.strictEqual(sentMessages[0].count, 2, 'Stage 1 should notify 2 Approvers');
   assert.strictEqual(sentMessages[0].pdfPath, null, 'WhatsApp stage alert must not attach separate PDF');
-  assert(sentMessages[0].text.includes('+256772594748'), 'WhatsApp alert must include supervisor phone');
+  assert(!rec.stage1.videoCallUrl, 'Stage 1 must NOT generate a WhatsApp video call link');
+  assert(!sentMessages[0].text.includes('call.whatsapp.com'), 'Stage 1 WhatsApp alert must NOT include video call link');
+  await assert.rejects(
+    () => workflow.handleStageVideoCallAction(rec.stage1.token, { refresh: true }),
+    /only required for Stage 2/i
+  );
 
   // 2. Stage 1 Approve -> embeds Stage 1 & triggers Stage 2
   const s1Res = await workflow.submitStage(rec.stage1.token, {
@@ -98,6 +113,14 @@ async function runTest() {
   assert.strictEqual(sentMessages[1].count, 4, 'Stage 2 should notify 4 Authorisers');
   assert.strictEqual(sentMessages[1].pdfPath, null, 'Stage 2 alert must not attach separate PDF');
   assert(sentMessages[1].text.includes('+256772594748'), 'Stage 2 alert must include supervisor phone');
+  assert(s1Res.stage2.videoCallUrl && s1Res.stage2.videoCallUrl.startsWith('https://call.whatsapp.com/video/'), 'Stage 2 should generate WhatsApp video call link');
+  assert(sentMessages[1].text.includes(s1Res.stage2.videoCallUrl), 'Stage 2 alert must include WhatsApp video call link');
+
+  const vcAction = await workflow.handleStageVideoCallAction(s1Res.stage2.token, { notifySupervisor: true });
+  assert.strictEqual(vcAction.ok, true);
+  assert.strictEqual(vcAction.supervisorNotified, true);
+  assert.strictEqual(directMessages.length, 1, 'Supervisor should receive direct WhatsApp invite with video link');
+  assert(directMessages[0].text.includes(vcAction.videoCallUrl));
 
   // 3. Stage 2 Authoriser + 2 photos -> embeds 2 photos & triggers Stage 3 separate link
   const s2Img1 = path.join(tmpRoot, 's2_1.jpg');
@@ -123,6 +146,8 @@ async function runTest() {
   assert.notStrictEqual(s2Res.stage3.token, s1Res.stage2.token, 'Stage 3 must have a separate link');
   assert.strictEqual(sentMessages.length, 3);
   assert.strictEqual(sentMessages[2].count, 6, 'Stage 3 optional audit should notify 6 Validators');
+  assert(s2Res.stage3.videoCallUrl && s2Res.stage3.videoCallUrl.startsWith('https://call.whatsapp.com/video/'), 'Stage 3 should generate WhatsApp video call link');
+  assert(sentMessages[2].text.includes(s2Res.stage3.videoCallUrl), 'Stage 3 alert must include WhatsApp video call link');
 
   // 4. Stage 3 Validator + 2 photos + OK tab -> final PDF overwritten in Drive & Excel updated
   const s3Img1 = path.join(tmpRoot, 's3_1.jpg');

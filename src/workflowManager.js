@@ -741,6 +741,107 @@ class WorkflowManager {
     return record;
   }
 
+  async ensureStageVideoCallLink(record, stage, { forceRefresh = false } = {}) {
+    if (!record || (stage !== 2 && stage !== 3)) return null;
+    const stageObj = stage === 2 ? record.stage2 : record.stage3;
+    if (!stageObj) return null;
+    if (!forceRefresh && stageObj.videoCallUrl) return stageObj.videoCallUrl;
+    if (typeof this.whatsapp?.createVideoCallLink !== 'function') return stageObj.videoCallUrl || null;
+
+    const url = await this.whatsapp.createVideoCallLink();
+    if (!url) return stageObj.videoCallUrl || null;
+
+    const nowIso = new Date().toISOString();
+    stageObj.videoCallUrl = url;
+    stageObj.videoCallGeneratedAt = nowIso;
+    record.history = record.history || [];
+    record.history.push({
+      time: nowIso,
+      stage: `Stage ${stage}`,
+      event: 'VIDEO_CALL_LINK_CREATED',
+      actor: 'System',
+      details: `Generated WhatsApp video call link: ${url}`
+    });
+    this.store.saveRecord(record);
+    return url;
+  }
+
+  async handleStageVideoCallAction(token, { refresh = false, notifySupervisor = false } = {}) {
+    const resolved = this.store.resolveToken(token);
+    if (!resolved) {
+      throw new Error('Invalid or expired PTW link.');
+    }
+    const { stage, record } = resolved;
+    if (stage === 1) {
+      throw new Error('WhatsApp video call verification is only required for Stage 2 (Authoriser) and Stage 3 (Validator).');
+    }
+    if (this.isSameDayExpired(record)) {
+      await this.lockSingleRecord(record).catch(() => {});
+    }
+    if (record.overallStatus === 'LOCKED_NO_ACTION') {
+      throw new Error('This PTW is Locked for No Action. Video verification is disabled.');
+    }
+    const isActive =
+      (stage === 2 && record.overallStatus === 'PENDING_STAGE2') ||
+      (stage === 3 && ['AUTHORISED_FOR_WORK', 'PENDING_STAGE3'].includes(record.overallStatus));
+    if (!isActive) {
+      throw new Error(`Stage ${stage} is already completed (${record.overallStatus}).`);
+    }
+
+    await this.ensureSupervisorMetadata(record);
+    const stageObj = stage === 2 ? record.stage2 : record.stage3;
+    const videoCallUrl = await this.ensureStageVideoCallLink(record, stage, { forceRefresh: Boolean(refresh) });
+    if (!videoCallUrl) {
+      return {
+        ok: false,
+        videoCallUrl: stageObj?.videoCallUrl || null,
+        supervisorName: record.supervisorName || '',
+        supervisorPhone: record.supervisorPhone || '',
+        error: 'Could not generate WhatsApp Video Call link right now (check WhatsApp Web connection or use direct WhatsApp chat).'
+      };
+    }
+
+    let supervisorNotified = false;
+    let notifyError = null;
+    if (notifySupervisor) {
+      if (!record.supervisorPhone) {
+        notifyError = 'Site Supervisor contact number is missing from this PTW PDF.';
+      } else {
+        const msg = [
+          `📹 *PTW Video Verification Call (${stage === 2 ? 'Authoriser' : 'Validator'})*`,
+          `*Ref:* ${record.ptwRefNumber || record.id}`,
+          `*Site:* ${record.siteId} — ${record.siteName}`,
+          `👉 *Tap to Join WhatsApp Video Call:*`,
+          videoCallUrl
+        ].join('\n');
+        const sendRes = await this.whatsapp.sendMessageToPhone(record.supervisorPhone, msg);
+        supervisorNotified = Boolean(sendRes?.ok);
+        if (!supervisorNotified) {
+          notifyError = sendRes?.error || 'Failed to send link to Site Supervisor on WhatsApp.';
+        } else {
+          stageObj.supervisorNotifiedAt = new Date().toISOString();
+          record.history.push({
+            time: stageObj.supervisorNotifiedAt,
+            stage: `Stage ${stage}`,
+            event: 'SUPERVISOR_VIDEO_LINK_SENT',
+            actor: 'System',
+            details: `Sent video call link to ${record.supervisorName || 'Supervisor'} (${record.supervisorPhone})`
+          });
+          this.store.saveRecord(record);
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      videoCallUrl,
+      supervisorName: record.supervisorName || '',
+      supervisorPhone: record.supervisorPhone || '',
+      supervisorNotified,
+      notifyError
+    };
+  }
+
   buildWhatsAppMessage(record, stage) {
     const token =
       stage === 1 ? record.stage1.token : stage === 2 ? record.stage2.token : record.stage3.token;
@@ -748,16 +849,17 @@ class WorkflowManager {
     const displayRef = record.ptwRefNumber || record.id;
     const supDisplay = [record.supervisorName, record.supervisorPhone].filter(Boolean).join(' • ');
     const supLine = supDisplay ? `*Site Supervisor:* ${supDisplay}` : null;
+    const videoUrl = stage === 2 ? record.stage2?.videoCallUrl : stage === 3 ? record.stage3?.videoCallUrl : null;
+    const videoLine = videoUrl ? `*WhatsApp Video Call:* ${videoUrl}` : null;
 
     if (stage === 1) {
       return [
         `🛡️ *PTW Stage 1 Approval*`,
         `*Ref:* ${displayRef}`,
         `*Site:* ${record.siteId} — ${record.siteName} (${record.ptwType})`,
-        supLine,
         `👉 *View PDF & Approve / Reject:*`,
         link
-      ].filter(Boolean).join('\n');
+      ].join('\n');
     }
 
     if (stage === 2) {
@@ -767,7 +869,8 @@ class WorkflowManager {
         `*Site:* ${record.siteId} — ${record.siteName} (${record.ptwType})`,
         `*Stage 1 Approved:* ${record.stage1.actorName}`,
         supLine,
-        `📸 *View PDF & Authorise:*`,
+        videoLine,
+        `📸 *View PDF, Video Call & Upload 2 Pics:*`,
         link
       ].filter(Boolean).join('\n');
     }
@@ -778,7 +881,8 @@ class WorkflowManager {
       `*Site:* ${record.siteId} — ${record.siteName} (${record.ptwType})`,
       `*Authorised By:* ${record.stage2.actorName}`,
       supLine,
-      `📋 *View PDF & Validate:*`,
+      videoLine,
+      `📋 *View PDF, Video Call & Validate:*`,
       link
     ].filter(Boolean).join('\n');
   }
@@ -831,7 +935,10 @@ class WorkflowManager {
   }
 
   async dispatchStageNotifications(record, stage) {
-    await this.ensureSupervisorMetadata(record);
+    if (stage === 2 || stage === 3) {
+      await this.ensureSupervisorMetadata(record);
+      await this.ensureStageVideoCallLink(record, stage).catch(() => null);
+    }
     const contacts = this.store.getContacts();
     const list =
       stage === 1 ? contacts.approvers : stage === 2 ? contacts.authorisers : contacts.validators;
