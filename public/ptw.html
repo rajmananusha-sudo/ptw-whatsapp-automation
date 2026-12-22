@@ -487,44 +487,29 @@
                 <div id="photoPreview${slotIdx}" style="font-size:11.5px;color:#94a3b8;margin-top:6px;">No image selected</div>
               </div>`;
 
-        const stageObj = stage === 2 ? record.stage2 : record.stage3;
         const supDigits = String(record.supervisorPhone || '').replace(/[^\d]/g, '');
-        const videoCallUrl = stageObj?.videoCallUrl || '';
-        const waInviteText = encodeURIComponent(
-          videoCallUrl
-            ? `Please join PTW Video Verification Call (${record.ptwRefNumber || record.id}): ${videoCallUrl}`
-            : `Hi ${record.supervisorName || 'Supervisor'}, calling on WhatsApp Video for PTW verification (${record.ptwRefNumber || record.id}).`
-        );
-        const waChatHref = supDigits ? `https://wa.me/${supDigits}?text=${waInviteText}` : '';
+        const waDirectHref = supDigits ? `https://wa.me/${supDigits}` : '';
 
         const videoVerifyHtml =
           stage === 2 || stage === 3
             ? `
             <div class="video-verify-box" id="videoVerifyBox">
-              <div class="video-verify-head">
-                <div>
-                  <strong style="font-size:13.5px;color:#86efac;">📹 WhatsApp Video Call Verification</strong>
-                  <div style="font-size:12px;color:#cbd5e1;margin-top:2px;">
-                    Start WhatsApp video call with Site Supervisor${record.supervisorName ? ` (<strong>${record.supervisorName}</strong>${record.supervisorPhone ? ` • ${record.supervisorPhone}` : ''})` : ''}, take <strong>2 screenshots</strong>, then upload below.
-                  </div>
+              <div>
+                <strong style="font-size:13.5px;color:#86efac;">📹 Site Supervisor WhatsApp Video Call</strong>
+                <div style="font-size:12px;color:#cbd5e1;margin-top:3px;">
+                  ${record.supervisorName || record.supervisorPhone
+                    ? `Supervisor: <strong>${record.supervisorName || 'Site Supervisor'}</strong>${record.supervisorPhone ? ` • ${record.supervisorPhone}` : ''}`
+                    : 'Site Supervisor contact not found in checklist PDF.'}
                 </div>
-                <button type="button" class="btn btn-sm btn-slate" style="flex:0 0 auto;min-width:auto;padding:7px 10px;font-size:12px;" onclick="requestVideoCallLink(true, false)">🔄 New Link</button>
               </div>
-              <div id="videoCallLinkSlot">
-                ${videoCallUrl ? `<a class="video-link-pill" href="${videoCallUrl}" target="_blank" rel="noopener">${videoCallUrl}</a>` : ''}
-              </div>
-              <div class="btn-row" id="videoCallActions" style="margin-top:9px;">
-                ${videoCallUrl
-                  ? `<a class="btn btn-green" id="videoJoinBtn" href="${videoCallUrl}" target="_blank" rel="noopener">📹 Join WhatsApp Video Call</a>`
-                  : `<button type="button" class="btn btn-green" id="videoGenBtn" onclick="requestVideoCallLink(true, false)">📹 Generate WhatsApp Video Call Link</button>`}
-                ${record.supervisorPhone
-                  ? `<button type="button" class="btn btn-blue" onclick="requestVideoCallLink(false, true)">📲 Send Video Link to Supervisor</button>`
-                  : ''}
-                ${waChatHref
-                  ? `<a class="btn btn-slate" id="videoWaChatBtn" href="${waChatHref}" target="_blank" rel="noopener">💬 Supervisor WhatsApp Chat</a>`
-                  : ''}
-              </div>
-              <div id="videoCallFeedback" style="margin-top:8px;"></div>
+              ${waDirectHref ? `
+                <div class="btn-row" style="margin-top:10px;">
+                  <a class="btn btn-green" href="${waDirectHref}" target="_blank" rel="noopener">📹 WhatsApp Video Call — ${record.supervisorName || record.supervisorPhone}</a>
+                </div>
+                <div style="font-size:11px;color:#94a3b8;margin-top:6px;">
+                  Opens Supervisor directly in WhatsApp — tap the top-right 📹 Video icon, take 2 screenshots &amp; upload below.
+                </div>
+              ` : ''}
             </div>
           `
             : '';
@@ -644,67 +629,6 @@
       stage3Tab = val;
       document.getElementById('tabOk').className = val === 'OK' ? 'tab-opt active-ok' : 'tab-opt';
       document.getElementById('tabNotOk').className = val === 'NOT OK' ? 'tab-opt active-notok' : 'tab-opt';
-    };
-
-    window.requestVideoCallLink = async (refresh = false, notifySupervisor = false) => {
-      const fb = document.getElementById('videoCallFeedback');
-      if (fb) {
-        fb.innerHTML = `<div class="alert alert-info">${notifySupervisor ? 'Sending WhatsApp Video Call link to Site Supervisor...' : 'Generating WhatsApp Video Call link...'}</div>`;
-      }
-      try {
-        const res = await fetch(`/api/ptw/token/${encodeURIComponent(token)}/video-call`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh, notifySupervisor })
-        });
-        const json = await res.json();
-        if (!res.ok || (!json.ok && !json.videoCallUrl)) {
-          throw new Error(json.error || 'Could not generate WhatsApp Video Call link');
-        }
-        const stgKey = portalData.stage === 2 ? 'stage2' : 'stage3';
-        if (json.videoCallUrl) {
-          portalData.record[stgKey].videoCallUrl = json.videoCallUrl;
-          const linkSlot = document.getElementById('videoCallLinkSlot');
-          if (linkSlot) {
-            linkSlot.innerHTML = `<a class="video-link-pill" href="${json.videoCallUrl}" target="_blank" rel="noopener">${json.videoCallUrl}</a>`;
-          }
-          const genBtn = document.getElementById('videoGenBtn');
-          if (genBtn) {
-            const joinLink = document.createElement('a');
-            joinLink.className = 'btn btn-green';
-            joinLink.id = 'videoJoinBtn';
-            joinLink.href = json.videoCallUrl;
-            joinLink.target = '_blank';
-            joinLink.rel = 'noopener';
-            joinLink.textContent = '📹 Join WhatsApp Video Call';
-            genBtn.replaceWith(joinLink);
-          } else {
-            const joinBtn = document.getElementById('videoJoinBtn');
-            if (joinBtn) joinBtn.href = json.videoCallUrl;
-          }
-          const waChatBtn = document.getElementById('videoWaChatBtn');
-          const supDigits = String(portalData.record.supervisorPhone || '').replace(/[^\d]/g, '');
-          if (waChatBtn && supDigits) {
-            const inviteTxt = encodeURIComponent(
-              `Please join PTW Video Verification Call (${portalData.record.ptwRefNumber || portalData.record.id}): ${json.videoCallUrl}`
-            );
-            waChatBtn.href = `https://wa.me/${supDigits}?text=${inviteTxt}`;
-          }
-          const newFb = document.getElementById('videoCallFeedback');
-          if (newFb) {
-            if (notifySupervisor) {
-              newFb.innerHTML = json.supervisorNotified
-                ? `<div class="alert alert-ok">✅ Video Call link sent on WhatsApp to ${json.supervisorName || 'Site Supervisor'} (${json.supervisorPhone}). Tap <strong>Join WhatsApp Video Call</strong> above!</div>`
-                : `<div class="alert alert-err">${json.notifyError || 'Video link ready, but WhatsApp invite failed. Tap Join or Supervisor WhatsApp Chat.'}</div>`;
-            } else {
-              newFb.innerHTML = `<div class="alert alert-ok">✅ Fresh WhatsApp Video Call link ready!</div>`;
-            }
-          }
-        }
-      } catch (err) {
-        const curFb = document.getElementById('videoCallFeedback');
-        if (curFb) curFb.innerHTML = `<div class="alert alert-err">${err.message}</div>`;
-      }
     };
 
     window.handlePhoto = async (slot, input) => {

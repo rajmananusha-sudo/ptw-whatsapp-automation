@@ -276,26 +276,6 @@ class WhatsAppService extends EventEmitter {
     }
   }
 
-  async createVideoCallLink() {
-    if (this.status === 'connecting') {
-      const start = Date.now();
-      while (this.status === 'connecting' && Date.now() - start < 5000) {
-        await new Promise((r) => setTimeout(r, 300));
-      }
-    }
-    if (this.status !== 'connected' || !this.sock || typeof this.sock.createCallLink !== 'function') {
-      return null;
-    }
-    try {
-      const token = await this.sock.createCallLink('video', undefined, 10000);
-      if (!token) return null;
-      return `https://call.whatsapp.com/video/${token}`;
-    } catch (err) {
-      this.store.addLog('warn', `WhatsApp video call link warning: ${err.message}`);
-      return null;
-    }
-  }
-
   async verifyContacts(contacts) {
     if (this.status !== 'connected' || !this.sock) {
       throw new Error('WhatsApp is not connected.');
