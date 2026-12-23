@@ -7,7 +7,7 @@
  * reset your data or log out WhatsApp.
  */
 
-const CLOUD_APP_URL = 'https://ptw-whatsapp-automation.onrender.com'; // No trailing slash
+const CLOUD_APP_URL = 'https://indusafricaptw-1rt9zm9p.back4.app'; // No trailing slash
 const CLOUD_SYNC_SECRET = 'ptw-cloud-secret-2026';
 const DRIVE_ROOT_FOLDER_NAME = 'Civil Checksheet Submissions';
 const STATE_FOLDER_NAME = '_PTW_Automation_State';

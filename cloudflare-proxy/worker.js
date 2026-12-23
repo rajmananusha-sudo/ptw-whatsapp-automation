@@ -1,4 +1,4 @@
-const ORIGIN = "https://ptw-whatsapp-automation.onrender.com";
+const ORIGIN = "https://indusafricaptw-1rt9zm9p.back4.app";
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -37,7 +37,7 @@ export default {
     const upstreamUrl = new URL(incomingUrl.pathname + incomingUrl.search, ORIGIN);
 
     const headers = new Headers(request.headers);
-    headers.set("Host", "ptw-whatsapp-automation.onrender.com");
+    headers.set("Host", "indusafricaptw-1rt9zm9p.back4.app");
     headers.set("X-Forwarded-Host", incomingUrl.host);
     headers.set("X-Forwarded-Proto", "https");
 
