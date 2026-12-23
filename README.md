@@ -1,3 +1,13 @@
+---
+title: Indus Africa PTW
+emoji: 🛡️
+colorFrom: blue
+colorTo: green
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # PTW WhatsApp & Google Drive Automation
 
 Connects **Civil Checksheet Studio** Google Drive PDF outputs (`G:\My Drive\Civil Checksheet Submissions`) with a **3-Stage WhatsApp Approval, Authorisation & Audit Validation** workflow — without modifying Civil Checksheet Studio itself.
