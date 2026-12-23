@@ -40,7 +40,7 @@ function scheduleOcrWorkerCleanup() {
     sharedOcrWorker = null;
     sharedOcrIdleTimer = null;
     if (w) w.terminate().catch(() => {});
-  }, 45000);
+  }, 5000);
   if (sharedOcrIdleTimer.unref) sharedOcrIdleTimer.unref();
 }
 
