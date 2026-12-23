@@ -35,6 +35,7 @@ class Store {
     this.cloudSaveTimer = null;
     this.diskSaveTimer = null;
     this.pendingJson = null;
+    this.lastCloudDbHash = '';
   }
 
   async restoreFromCloudIfEmpty() {
@@ -114,12 +115,16 @@ class Store {
     this.cloudSaveTimer = setTimeout(() => {
       try {
         const dbJson = jsonSnapshot || JSON.stringify(this.state);
+        const h = crypto.createHash('sha256').update(dbJson).digest('hex');
+        if (h === this.lastCloudDbHash) return;
+        this.lastCloudDbHash = h;
         saveCloudState({ dbJson }).catch(() => {});
       } catch {}
-    }, 3000);
+    }, 8000);
+    if (this.cloudSaveTimer.unref) this.cloudSaveTimer.unref();
   }
 
-  save({ deferDisk = false } = {}) {
+  save({ deferDisk = false, syncCloud = true } = {}) {
     const json = JSON.stringify(this.state);
     if (deferDisk) {
       this.pendingJson = json;
@@ -135,8 +140,9 @@ class Store {
             await fs.promises.rename(tmp, DB_FILE);
           } catch {}
         }, 1200);
+        if (this.diskSaveTimer.unref) this.diskSaveTimer.unref();
       }
-      this.scheduleCloudSync(json);
+      if (syncCloud) this.scheduleCloudSync(json);
       return;
     }
 
@@ -148,7 +154,7 @@ class Store {
     const tmp = `${DB_FILE}.tmp`;
     fs.writeFileSync(tmp, json, 'utf8');
     fs.renameSync(tmp, DB_FILE);
-    this.scheduleCloudSync(json);
+    if (syncCloud) this.scheduleCloudSync(json);
   }
 
   addLog(level, message, meta = {}) {
@@ -163,7 +169,7 @@ class Store {
     if (this.state.logs.length > 200) {
       this.state.logs = this.state.logs.slice(0, 200);
     }
-    this.save({ deferDisk: true });
+    this.save({ deferDisk: true, syncCloud: false });
     return entry;
   }
 

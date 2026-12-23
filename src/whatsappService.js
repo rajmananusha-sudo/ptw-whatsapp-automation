@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const EventEmitter = require('events');
 const QRCode = require('qrcode');
 const pino = require('pino');
@@ -21,6 +22,7 @@ class WhatsAppService extends EventEmitter {
     this.intentionalDisconnect = false;
     this.sentMessageCache = new Map();
     this.authSyncTimer = null;
+    this.lastAuthBundleHash = '';
 
     // Watchdog: auto-reconnect every 45s if dropped unexpectedly while auth exists
     this.watchdogTimer = setInterval(() => {
@@ -34,24 +36,34 @@ class WhatsAppService extends EventEmitter {
     }, 45000);
   }
 
-  scheduleAuthBackup(clear = false) {
+  scheduleAuthBackup(clear = false, delayMs = 10 * 60 * 1000) {
     if (!getCloudSyncUrl()) return;
-    clearTimeout(this.authSyncTimer);
-    this.authSyncTimer = setTimeout(() => {
-      if (clear) {
-        saveCloudState({ waAuthJson: '' }).catch(() => {});
-        return;
-      }
+    if (clear) {
+      clearTimeout(this.authSyncTimer);
+      this.authSyncTimer = null;
+      this.lastAuthBundleHash = '';
+      saveCloudState({ waAuthJson: '' }).catch(() => {});
+      return;
+    }
+    if (this.authSyncTimer) return;
+    this.authSyncTimer = setTimeout(async () => {
+      this.authSyncTimer = null;
       try {
-        if (!fs.existsSync(path.join(AUTH_DIR, 'creds.json'))) return;
-        const files = fs.readdirSync(AUTH_DIR).filter((f) => f.endsWith('.json'));
+        const credsPath = path.join(AUTH_DIR, 'creds.json');
+        if (!fs.existsSync(credsPath)) return;
+        const files = (await fs.promises.readdir(AUTH_DIR)).filter((f) => f.endsWith('.json'));
         const bundle = {};
         for (const f of files) {
-          bundle[f] = fs.readFileSync(path.join(AUTH_DIR, f), 'utf8');
+          bundle[f] = await fs.promises.readFile(path.join(AUTH_DIR, f), 'utf8');
         }
-        saveCloudState({ waAuthJson: JSON.stringify(bundle) }).catch(() => {});
+        const raw = JSON.stringify(bundle);
+        const h = crypto.createHash('sha256').update(raw).digest('hex');
+        if (h === this.lastAuthBundleHash) return;
+        this.lastAuthBundleHash = h;
+        await saveCloudState({ waAuthJson: raw }).catch(() => {});
       } catch {}
-    }, 4000);
+    }, delayMs);
+    if (this.authSyncTimer.unref) this.authSyncTimer.unref();
   }
 
   getStatus() {
@@ -157,7 +169,7 @@ class WhatsAppService extends EventEmitter {
           this.user = sock.user || null;
           this.emit('status', this.getStatus());
           this.store.addLog('success', `WhatsApp connected as ${this.user?.id || 'device'}.`);
-          this.scheduleAuthBackup(false);
+          this.scheduleAuthBackup(false, 10000);
         }
 
         if (connection === 'close') {
