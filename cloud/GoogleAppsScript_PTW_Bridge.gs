@@ -114,9 +114,9 @@ function baselineExistingPtwFiles() {
 }
 
 function scanNewUgPtwPdfs() {
-  // Keep Render Free instance awake during 1-minute trigger
+  // Keep Render Free instance awake cleanly with ultra-light /healthz ping
   try {
-    UrlFetchApp.fetch(CLOUD_APP_URL + '/api/status', { muteHttpExceptions: true });
+    UrlFetchApp.fetch(CLOUD_APP_URL + '/healthz', { muteHttpExceptions: true });
   } catch (e) {}
 
   const root = getRootFolder();

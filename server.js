@@ -45,8 +45,8 @@ const workflow = new WorkflowManager({
   excelFileName: EXCEL_REPORT_FILENAME
 });
 
-// Serve static assets
-app.use('/static', express.static(path.join(__dirname, 'public')));
+// Serve static assets with browser/edge caching
+app.use('/static', express.static(path.join(__dirname, 'public'), { maxAge: '1d' }));
 
 // Ultra-fast health check for Render (must respond in <5s even under load)
 app.get('/healthz', (req, res) => {
@@ -119,7 +119,7 @@ app.get('/api/status', (req, res) => {
     tunnel: tunnel.getStatus(),
     whatsapp: whatsapp.getStatus(),
     counts,
-    logs: store.state.logs.slice(0, 80)
+    logs: store.state.logs.slice(0, 35)
   });
 });
 
@@ -191,6 +191,50 @@ app.put('/api/contacts', (req, res) => {
 // ========================
 // PTW RECORDS & DRIVE OPS
 // ========================
+function summarizeAdminRecord(r) {
+  return {
+    id: r.id,
+    ptwRefNumber: r.ptwRefNumber || r.id,
+    ptwType: r.ptwType,
+    country: r.country,
+    siteId: r.siteId,
+    siteName: r.siteName,
+    supervisorName: r.supervisorName || '',
+    supervisorPhone: r.supervisorPhone || '',
+    fileName: r.fileName,
+    overallStatus: r.overallStatus,
+    lockedNoAction: r.lockedNoAction || null,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    stage1Url: r.stage1?.token ? workflow.buildStageUrl(r.stage1.token) : null,
+    stage2Url: r.stage2?.token ? workflow.buildStageUrl(r.stage2.token) : null,
+    stage3Url: r.stage3?.token ? workflow.buildStageUrl(r.stage3.token) : null,
+    stage1: {
+      status: r.stage1?.status,
+      decision: r.stage1?.decision,
+      actorName: r.stage1?.actorName,
+      actorRole: r.stage1?.actorRole,
+      timestamp: r.stage1?.timestamp
+    },
+    stage2: {
+      status: r.stage2?.status,
+      decision: r.stage2?.decision,
+      actorName: r.stage2?.actorName,
+      actorRole: r.stage2?.actorRole,
+      timestamp: r.stage2?.timestamp,
+      photos: r.stage2?.photos ? new Array(r.stage2.photos.length) : []
+    },
+    stage3: {
+      status: r.stage3?.status,
+      decision: r.stage3?.decision,
+      actorName: r.stage3?.actorName,
+      actorRole: r.stage3?.actorRole,
+      timestamp: r.stage3?.timestamp,
+      photos: r.stage3?.photos ? new Array(r.stage3.photos.length) : []
+    }
+  };
+}
+
 function decorateRecord(r) {
   return {
     ...r,
@@ -271,7 +315,7 @@ app.get('/api/field/ptws/:id/pdf', async (req, res) => {
 
 app.get('/api/ptws', (req, res) => {
   workflow.lockExpiredPendingPtws(new Date(), { backgroundSync: true }).catch(() => {});
-  res.json(store.getAllRecords().map(decorateRecord));
+  res.json(store.getAllRecords().map(summarizeAdminRecord));
 });
 
 app.get('/api/ptws/:id/pdf', async (req, res) => {
@@ -507,6 +551,7 @@ app.get('/api/media/:ptwId/:stageDir/:filename', async (req, res) => {
     if (rec) await workflow.ensureLocalAssets(rec);
   }
   if (!fs.existsSync(target)) return res.status(404).send('Image not found');
+  res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
   res.sendFile(target);
 });
 

@@ -1211,15 +1211,6 @@ class WorkflowManager {
         }
       }
 
-      if (
-        ['PENDING_STAGE1', 'PENDING_STAGE2'].includes(rec.overallStatus) &&
-        !rec.supervisorPhone &&
-        !rec.supervisorChecked
-      ) {
-        await this.ensureSupervisorMetadata(rec);
-        if (rec.supervisorPhone || rec.supervisorName) updatedCount++;
-      }
-
       if (changed) {
         this.store.saveRecord(rec);
         updatedCount++;
