@@ -276,15 +276,9 @@
         </select>
       </div>
       <div class="filter-grp">
-        <label>Status</label>
-        <select id="filterStatus" onchange="applyCommonFilters()">
-          <option value="">All Statuses</option>
-          <option value="PENDING_STAGE1">Pending Approver</option>
-          <option value="PENDING_STAGE2">Pending Authoriser</option>
-          <option value="AUTHORISED">Total Authorised</option>
-          <option value="FINAL_VALIDATED_OK">Audited OK</option>
-          <option value="REJECTED">Rejected / Hold (incl. Locked)</option>
-          <option value="LOCKED_NO_ACTION">Locked (No Action Only)</option>
+        <label>Build Partner</label>
+        <select id="filterPartner" onchange="applyCommonFilters()">
+          <option value="">All Build Partners</option>
         </select>
       </div>
       <div class="filter-grp" style="flex:1;min-width:170px;">
@@ -378,6 +372,7 @@
     let allWorkflows = [];
     let contactsData = null;
     let isRefreshing = false;
+    let activeStatusFilter = '';
 
     const fmtTime = PTWCommon.fmtTime;
     const pillForStatus = PTWCommon.pillForStatus;
@@ -387,7 +382,8 @@
         fromDate: document.getElementById('wfFromDate').value,
         toDate: document.getElementById('wfToDate').value,
         ptwType: document.getElementById('filterType').value,
-        status: document.getElementById('filterStatus').value,
+        buildPartner: document.getElementById('filterPartner').value,
+        status: activeStatusFilter,
         search: document.getElementById('wfSearch').value
       };
     }
@@ -405,19 +401,21 @@
       document.getElementById('wfFromDate').value = '';
       document.getElementById('wfToDate').value = '';
       document.getElementById('filterType').value = '';
-      document.getElementById('filterStatus').value = '';
+      document.getElementById('filterPartner').value = '';
+      activeStatusFilter = '';
       document.getElementById('wfSearch').value = '';
       applyCommonFilters();
     }
 
     function selectKpiFilter(statusKey) {
-      document.getElementById('filterStatus').value = statusKey;
+      activeStatusFilter = statusKey || '';
       switchTab('workflows', document.getElementById('tabBtn-workflows'));
       applyCommonFilters();
       document.getElementById('tab-workflows').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     function applyCommonFilters() {
+      PTWCommon.syncPartnerOptions(document.getElementById('filterPartner'), allWorkflows);
       const f = getCommonFilterState();
       const baseList = PTWCommon.filterBaseRecords(allWorkflows, f);
       const counts = PTWCommon.computeKpiCounts(baseList);
@@ -527,8 +525,9 @@
       const noteEl = document.getElementById('wfActiveFilterNote');
       const parts = [];
       if (f.fromDate || f.toDate) parts.push(`Date: ${f.fromDate || '...'} to ${f.toDate || '...'}`);
-      if (f.status) parts.push(`Status: ${f.status}`);
+      if (f.buildPartner) parts.push(`Partner: ${f.buildPartner}`);
       if (f.ptwType) parts.push(`Type: ${f.ptwType}`);
+      if (f.status) parts.push(`Status: ${PTWCommon.friendlyStatusLabel(f.status)}`);
       noteEl.textContent = parts.length ? `Filtered (${parts.join(' • ')})` : 'Showing all records';
 
       document.getElementById('wfCount').textContent = list.length;
@@ -539,6 +538,7 @@
       }
 
       tbody.innerHTML = list.map((r) => {
+        const partner = PTWCommon.extractBuildPartner(r);
         const activeLink =
           r.overallStatus === 'PENDING_STAGE1' ? r.stage1Url :
           r.overallStatus === 'PENDING_STAGE2' ? r.stage2Url :
@@ -553,7 +553,7 @@
               ${(r.supervisorName || r.supervisorPhone) ? `<div style="font-size:11px;color:#cbd5e1;margin-top:3px;">👷 ${r.supervisorName || 'Supervisor'}${r.supervisorPhone ? ` • <a href="tel:${r.supervisorPhone}" style="color:#86efac;text-decoration:none;font-weight:700;">📞 ${r.supervisorPhone}</a>` : ''}</div>` : ''}
             </td>
             <td>
-              <span class="pill pill-info">${r.ptwType}</span><br/>
+              <span class="pill pill-info">${r.ptwType}</span>${partner ? ` <span class="pill pill-locked">${partner}</span>` : ''}<br/>
               <span style="font-size:11.5px;color:#cbd5e1;">${r.fileName}</span>
             </td>
             <td>

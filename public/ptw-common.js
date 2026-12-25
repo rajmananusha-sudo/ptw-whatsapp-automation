@@ -62,15 +62,61 @@
     return s === statusFilter;
   }
 
-  function filterBaseRecords(records, { fromDate, toDate, ptwType, search }) {
+  function extractBuildPartner(record) {
+    if (!record) return '';
+    let raw = String(record.buildPartner || '').trim();
+    if (!raw) {
+      const refParts = String(record.ptwRefNumber || '').split('/');
+      if (refParts.length >= 3 && refParts[2]) {
+        raw = refParts[2].trim();
+      }
+    }
+    if (!raw && record.fileName) {
+      const m = String(record.fileName).match(
+        /_PTW_II[UZN]L_(?:HEIGHT|ELECTRICAL|EXCAVATION)_(.+?)_(?:JANUARY|FEBRUARY|MARCH|APRIL|MAY|JUNE|JULY|AUGUST|SEPTEMBER|OCTOBER|NOVEMBER|DECEMBER)_/i
+      );
+      if (m && m[1]) raw = m[1].replace(/_+/g, ' ').trim();
+    }
+    if (!raw) return '';
+    const upper = raw.replace(/\s+/g, ' ').trim().toUpperCase();
+    if (/\bTESLA\b/.test(upper)) return 'TESLA';
+    if (/\bNETIS\b/.test(upper)) return 'NETIS';
+    if (/^E\s*TEL\b/.test(upper)) return 'ETEL';
+    if (/\bEUREKA\b/.test(upper)) return 'EUREKA';
+    if (/\bINNOVIS\b/.test(upper)) return 'INNOVIS';
+    if (/\bMOBISERVE\b/.test(upper)) return 'MOBISERVE';
+    if (/\bEMERALD\b/.test(upper)) return 'EMERALD';
+    return upper;
+  }
+
+  function syncPartnerOptions(selectEl, records) {
+    if (!selectEl) return;
+    const currentVal = selectEl.value;
+    const partners = Array.from(
+      new Set((records || []).map(extractBuildPartner).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b));
+    const opts = ['<option value="">All Build Partners</option>']
+      .concat(partners.map((p) => `<option value="${p}">${p}</option>`))
+      .join('');
+    if (selectEl.innerHTML !== opts) {
+      selectEl.innerHTML = opts;
+      if (currentVal && partners.includes(currentVal)) {
+        selectEl.value = currentVal;
+      }
+    }
+  }
+
+  function filterBaseRecords(records, { fromDate, toDate, ptwType, buildPartner, search }) {
     const q = String(search || '').trim().toLowerCase();
     return (records || []).filter((r) => {
       const recDay = toLocalYmd(r.createdAt);
       if (fromDate && recDay < fromDate) return false;
       if (toDate && recDay > toDate) return false;
       if (ptwType && r.ptwType !== ptwType) return false;
+      const partner = extractBuildPartner(r);
+      if (buildPartner && partner !== buildPartner) return false;
       if (q) {
-        const hay = `${r.ptwRefNumber || ''} ${r.id || ''} ${r.siteId || ''} ${r.siteName || ''} ${r.fileName || ''}`.toLowerCase();
+        const hay = `${r.ptwRefNumber || ''} ${r.id || ''} ${r.siteId || ''} ${r.siteName || ''} ${partner} ${r.fileName || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -132,6 +178,8 @@
     fmtTime,
     toLocalYmd,
     applyDatePreset,
+    extractBuildPartner,
+    syncPartnerOptions,
     isAuthorisedStatus,
     isRejectedOrHold,
     matchesStatusFilter,
