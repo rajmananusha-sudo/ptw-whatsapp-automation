@@ -81,11 +81,7 @@
     const upper = raw.replace(/\s+/g, ' ').trim().toUpperCase();
     if (/\bTESLA\b/.test(upper)) return 'TESLA';
     if (/\bNETIS\b/.test(upper)) return 'NETIS';
-    if (/^E\s*TEL\b/.test(upper)) return 'ETEL';
-    if (/\bEUREKA\b/.test(upper)) return 'EUREKA';
-    if (/\bINNOVIS\b/.test(upper)) return 'INNOVIS';
-    if (/\bMOBISERVE\b/.test(upper)) return 'MOBISERVE';
-    if (/\bEMERALD\b/.test(upper)) return 'EMERALD';
+    if (/^E\s*TEL\b/.test(upper) || /\bEMERALD\b/.test(upper)) return 'ETEL';
     return upper;
   }
 
@@ -124,13 +120,17 @@
   }
 
   function computeKpiCounts(baseFilteredRecords) {
+    const total = baseFilteredRecords.length;
+    const totalAuthorised = baseFilteredRecords.filter((r) => isAuthorisedStatus(r.overallStatus)).length;
+    const ptwPerformance = total > 0 ? Math.round((totalAuthorised / total) * 100) : 0;
     return {
-      total: baseFilteredRecords.length,
+      total,
       pendingStage1: baseFilteredRecords.filter((r) => r.overallStatus === 'PENDING_STAGE1').length,
       pendingStage2: baseFilteredRecords.filter((r) => r.overallStatus === 'PENDING_STAGE2').length,
-      totalAuthorised: baseFilteredRecords.filter((r) => isAuthorisedStatus(r.overallStatus)).length,
+      totalAuthorised,
       auditedOk: baseFilteredRecords.filter((r) => r.overallStatus === 'FINAL_VALIDATED_OK').length,
-      rejectedOrHold: baseFilteredRecords.filter((r) => isRejectedOrHold(r.overallStatus)).length
+      rejectedOrHold: baseFilteredRecords.filter((r) => isRejectedOrHold(r.overallStatus)).length,
+      ptwPerformance
     };
   }
 
@@ -141,7 +141,8 @@
       { key: 'PENDING_STAGE2', label: 'Pending Authoriser', value: counts.pendingStage2, color: '#fdba74', hint: 'Click to view Stage 2 pending' },
       { key: 'AUTHORISED', label: 'Total Authorised', value: counts.totalAuthorised, color: '#86efac', hint: 'Click to view all Authorised' },
       { key: 'FINAL_VALIDATED_OK', label: 'Audited OK', value: counts.auditedOk, color: '#93c5fd', hint: 'Click to view Audited OK' },
-      { key: 'REJECTED', label: 'Rejected / Hold', value: counts.rejectedOrHold, color: '#fca5a5', hint: 'Rejected, Not OK & Locked (No Action)' }
+      { key: 'REJECTED', label: 'Rejected / Hold', value: counts.rejectedOrHold, color: '#fca5a5', hint: 'Rejected, Not OK & Locked (No Action)' },
+      { key: 'PERFORMANCE', label: 'PTW Performance', value: `${counts.ptwPerformance}%`, color: '#38bdf8', hint: 'Total Authorised / Total PTW (%)' }
     ];
 
     containerEl.innerHTML = cards
