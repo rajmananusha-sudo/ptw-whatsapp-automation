@@ -183,6 +183,107 @@
     return s;
   }
 
+  function computeSiteCompliance(records) {
+    const siteMap = new Map();
+    for (const r of records || []) {
+      const siteId = String(r.siteId || 'UNKNOWN').trim();
+      if (!siteMap.has(siteId)) {
+        siteMap.set(siteId, {
+          siteId,
+          siteName: r.siteName || '-',
+          buildPartner: extractBuildPartner(r) || 'UNKNOWN',
+          excAuth: 0,
+          excTotal: 0,
+          hgtAuth: 0,
+          hgtTotal: 0,
+          elcAuth: 0,
+          elcTotal: 0,
+          totalAuth: 0,
+          totalRaised: 0
+        });
+      }
+      const s = siteMap.get(siteId);
+      if ((!s.siteName || s.siteName === '-') && r.siteName) s.siteName = r.siteName;
+      if (s.buildPartner === 'UNKNOWN') {
+        const p = extractBuildPartner(r);
+        if (p) s.buildPartner = p;
+      }
+      const auth = isAuthorisedStatus(r.overallStatus);
+      s.totalRaised += 1;
+      if (auth) s.totalAuth += 1;
+
+      if (r.ptwType === 'Excavation PTW') {
+        s.excTotal += 1;
+        if (auth) s.excAuth += 1;
+      } else if (r.ptwType === 'Height PTW') {
+        s.hgtTotal += 1;
+        if (auth) s.hgtAuth += 1;
+      } else if (r.ptwType === 'Electrical PTW') {
+        s.elcTotal += 1;
+        if (auth) s.elcAuth += 1;
+      }
+    }
+
+    const sites = Array.from(siteMap.values()).map((s) => {
+      const score = Math.min(s.excAuth, 2) + Math.min(s.hgtAuth, 2) + Math.min(s.elcAuth, 2);
+      const compliancePct = Math.round((score / 6) * 100);
+      const compliant = s.excAuth >= 2 && s.hgtAuth >= 2 && s.elcAuth >= 2 && s.totalAuth >= 6;
+      return { ...s, compliancePct, compliant };
+    });
+
+    sites.sort((a, b) => {
+      if (a.compliant !== b.compliant) return a.compliant ? -1 : 1;
+      if (b.compliancePct !== a.compliancePct) return b.compliancePct - a.compliancePct;
+      return a.siteId.localeCompare(b.siteId);
+    });
+
+    const partnerMap = new Map();
+    for (const s of sites) {
+      const p = s.buildPartner || 'UNKNOWN';
+      if (!partnerMap.has(p)) {
+        partnerMap.set(p, {
+          buildPartner: p,
+          totalSites: 0,
+          compliantSites: 0,
+          nonCompliantSites: 0,
+          totalRaised: 0,
+          totalAuth: 0,
+          excAuth: 0,
+          hgtAuth: 0,
+          elcAuth: 0
+        });
+      }
+      const g = partnerMap.get(p);
+      g.totalSites += 1;
+      if (s.compliant) g.compliantSites += 1;
+      else g.nonCompliantSites += 1;
+      g.totalRaised += s.totalRaised;
+      g.totalAuth += s.totalAuth;
+      g.excAuth += s.excAuth;
+      g.hgtAuth += s.hgtAuth;
+      g.elcAuth += s.elcAuth;
+    }
+
+    const partners = Array.from(partnerMap.values())
+      .map((g) => ({
+        ...g,
+        siteCompliancePct: g.totalSites > 0 ? Math.round((g.compliantSites / g.totalSites) * 100) : 0,
+        ptwAuthPct: g.totalRaised > 0 ? Math.round((g.totalAuth / g.totalRaised) * 100) : 0
+      }))
+      .sort((a, b) => b.siteCompliancePct - a.siteCompliancePct || b.ptwAuthPct - a.ptwAuthPct);
+
+    const totalSites = sites.length;
+    const compliantSites = sites.filter((s) => s.compliant).length;
+    const nonCompliantSites = totalSites - compliantSites;
+    const siteCompliancePct = totalSites > 0 ? Math.round((compliantSites / totalSites) * 100) : 0;
+
+    return {
+      summary: { totalSites, compliantSites, nonCompliantSites, siteCompliancePct },
+      sites,
+      partners
+    };
+  }
+
   global.PTWCommon = {
     fmtTime,
     toLocalYmd,
@@ -194,6 +295,7 @@
     matchesStatusFilter,
     filterBaseRecords,
     computeKpiCounts,
+    computeSiteCompliance,
     renderKpiGrid,
     pillForStatus,
     friendlyStatusLabel

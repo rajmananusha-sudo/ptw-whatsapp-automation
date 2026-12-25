@@ -171,7 +171,9 @@ async function runTest() {
   assert(fs.existsSync(excelPath), 'Excel summary should exist in Drive folder');
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(excelPath);
-  assert.strictEqual(wb.worksheets.length, 3, 'Excel should have 3 worksheets');
+  assert.strictEqual(wb.worksheets.length, 5, 'Excel should have 5 worksheets');
+  assert(wb.getWorksheet('Site Compliance'), 'Excel should have Site Compliance worksheet');
+  assert(wb.getWorksheet('Build Partner Performance'), 'Excel should have Build Partner Performance worksheet');
   const trackerSheet = wb.getWorksheet('PTW Flow Tracker');
   assert.strictEqual(trackerSheet.getCell('A2').value, 'IIUL/Height/Tesla/December/2026/031');
 

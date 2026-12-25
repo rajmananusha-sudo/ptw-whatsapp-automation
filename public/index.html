@@ -307,9 +307,10 @@
 
     <div class="tabs">
       <button id="tabBtn-workflows" class="tab-btn active" onclick="switchTab('workflows', this)">📋 PTW Workflows</button>
-      <button id="tabBtn-drive" class="tab-btn" onclick="switchTab('drive', this)">📁 Existing Drive PTW PDFs</button>
-      <button id="tabBtn-contacts" class="tab-btn" onclick="switchTab('contacts', this)">👥 WhatsApp Role Groups</button>
-      <button id="tabBtn-logs" class="tab-btn" onclick="switchTab('logs', this)">📜 Activity Logs</button>
+      <button id="tabBtn-compliance" class="tab-btn" onclick="switchTab('compliance', this)">🏗️ Site Compliance</button>
+      <button id="tabBtn-drive" class="tab-btn" onclick="switchTab('drive', this)">📁 Drive PDFs</button>
+      <button id="tabBtn-contacts" class="tab-btn" onclick="switchTab('contacts', this)">👥 Role Groups</button>
+      <button id="tabBtn-logs" class="tab-btn" onclick="switchTab('logs', this)">📜 Logs</button>
     </div>
 
     <!-- Tab 1: Workflows -->
@@ -332,6 +333,50 @@
             </tr>
           </thead>
           <tbody id="workflowsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab 1b: Site Compliance (Admin Only: Min 2 Exc / 2 Hgt / 2 Elc = 6 Auth) -->
+    <div id="tab-compliance" class="card" style="display:none;">
+      <h2 style="flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <span>Site Compliance (Min 2 Exc / 2 Hgt / 2 Elc)</span>
+        <a class="btn btn-sm btn-green" href="/api/excel/download">📊 Detailed Excel Report</a>
+      </h2>
+      <div id="complianceSummaryGrid" class="kpi-grid" style="margin-bottom:14px;"></div>
+
+      <h3 style="margin:6px 0 8px;font-size:13.5px;color:#93c5fd;">Build Partner Performance</h3>
+      <div style="overflow-x:auto;margin-bottom:16px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Build Partner</th>
+              <th>Sites</th>
+              <th>Compliant</th>
+              <th>Pending</th>
+              <th>Site %</th>
+              <th>PTW Auth %</th>
+            </tr>
+          </thead>
+          <tbody id="partnerPerfTbody"></tbody>
+        </table>
+      </div>
+
+      <h3 style="margin:6px 0 8px;font-size:13.5px;color:#93c5fd;">Site-by-Site Tracker (<span id="compSiteCount">0</span>)</h3>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Site ID / Name</th>
+              <th>Partner</th>
+              <th>Excavation</th>
+              <th>Height</th>
+              <th>Electrical</th>
+              <th>Total</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="siteComplianceTbody"></tbody>
         </table>
       </div>
     </div>
@@ -381,7 +426,7 @@
     </div>
   </div>
 
-  <script src="/static/ptw-common.js?v=20261225-2"></script>
+  <script src="/static/ptw-common.js?v=20261225-3"></script>
   <script>
     let currentStatus = null;
     let allWorkflows = [];
@@ -436,6 +481,69 @@
       const counts = PTWCommon.computeKpiCounts(baseList);
       PTWCommon.renderKpiGrid(document.getElementById('kpiGrid'), counts, f.status, 'selectKpiFilter');
       renderWorkflows(baseList, f);
+      renderSiteCompliance(baseList);
+    }
+
+    function renderSiteCompliance(baseList) {
+      const sumEl = document.getElementById('complianceSummaryGrid');
+      const partnerBody = document.getElementById('partnerPerfTbody');
+      const siteBody = document.getElementById('siteComplianceTbody');
+      const countEl = document.getElementById('compSiteCount');
+      if (!sumEl || !partnerBody || !siteBody) return;
+
+      const data = PTWCommon.computeSiteCompliance(baseList);
+      const sm = data.summary;
+      sumEl.innerHTML = `
+        <div class="kpi kpi-span-3">
+          <div class="num" style="color:#f1f5f9;">${sm.totalSites}</div>
+          <div class="lbl">Total Sites</div>
+        </div>
+        <div class="kpi kpi-span-3">
+          <div class="num" style="color:#86efac;">${sm.compliantSites}</div>
+          <div class="lbl">Compliant (2+2+2)</div>
+        </div>
+        <div class="kpi kpi-span-3">
+          <div class="num" style="color:#fca5a5;">${sm.nonCompliantSites}</div>
+          <div class="lbl">Non-Compliant</div>
+        </div>
+        <div class="kpi kpi-perf kpi-span-3">
+          <div class="num" style="color:#38bdf8;">${sm.siteCompliancePct}%</div>
+          <div class="lbl">Site Compliance</div>
+        </div>
+      `;
+
+      if (!data.partners.length) {
+        partnerBody.innerHTML = `<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:16px;">No partner data for current filter.</td></tr>`;
+      } else {
+        partnerBody.innerHTML = data.partners.map((g) => `
+          <tr>
+            <td><strong>${g.buildPartner}</strong></td>
+            <td>${g.totalSites}</td>
+            <td style="color:#86efac;font-weight:700;">${g.compliantSites}</td>
+            <td style="color:#fca5a5;font-weight:700;">${g.nonCompliantSites}</td>
+            <td><span class="pill ${g.siteCompliancePct >= 80 ? 'pill-ok' : g.siteCompliancePct >= 50 ? 'pill-warn' : 'pill-bad'}">${g.siteCompliancePct}%</span></td>
+            <td>${g.ptwAuthPct}% (${g.totalAuth}/${g.totalRaised})</td>
+          </tr>
+        `).join('');
+      }
+
+      if (countEl) countEl.textContent = data.sites.length;
+      if (!data.sites.length) {
+        siteBody.innerHTML = `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:16px;">No sites match the current filter.</td></tr>`;
+      } else {
+        const badge = (auth, req) => `<span class="pill ${auth >= req ? 'pill-ok' : 'pill-warn'}">${auth}/${req}</span>`;
+        siteBody.innerHTML = data.sites.map((s) => `
+          <tr>
+            <td><strong>${s.siteId}</strong><br/><span style="font-size:11px;color:var(--muted);">${s.siteName}</span></td>
+            <td><span class="pill pill-locked">${s.buildPartner}</span></td>
+            <td>${badge(s.excAuth, 2)}</td>
+            <td>${badge(s.hgtAuth, 2)}</td>
+            <td>${badge(s.elcAuth, 2)}</td>
+            <td>${badge(s.totalAuth, 6)}</td>
+            <td><span class="pill ${s.compliant ? 'pill-ok' : 'pill-bad'}">${s.compliant ? 'COMPLIANT' : 'PENDING'}</span></td>
+          </tr>
+        `).join('');
+      }
     }
 
     function copyFieldLink() {
@@ -449,7 +557,7 @@
     function switchTab(name, btn) {
       document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
       if (btn) btn.classList.add('active');
-      ['workflows', 'drive', 'contacts', 'logs'].forEach((t) => {
+      ['workflows', 'compliance', 'drive', 'contacts', 'logs'].forEach((t) => {
         document.getElementById(`tab-${t}`).style.display = t === name ? 'block' : 'none';
       });
       if (name === 'drive') loadDriveFiles();
