@@ -56,7 +56,7 @@
 
   function matchesStatusFilter(record, statusFilter) {
     const s = record.overallStatus;
-    if (!statusFilter) return true;
+    if (!statusFilter || statusFilter === 'PERFORMANCE') return true;
     if (statusFilter === 'AUTHORISED') return isAuthorisedStatus(s);
     if (statusFilter === 'REJECTED') return isRejectedOrHold(s);
     return s === statusFilter;
@@ -136,23 +136,31 @@
 
   function renderKpiGrid(containerEl, counts, activeStatus, onClickHandlerName) {
     const cards = [
-      { key: '', label: 'Total PTW', value: counts.total, color: '#f1f5f9', hint: 'Show all filtered PTWs' },
-      { key: 'PENDING_STAGE1', label: 'Pending Approver', value: counts.pendingStage1, color: '#fcd34d', hint: 'Click to view Stage 1 pending' },
-      { key: 'PENDING_STAGE2', label: 'Pending Authoriser', value: counts.pendingStage2, color: '#fdba74', hint: 'Click to view Stage 2 pending' },
-      { key: 'AUTHORISED', label: 'Total Authorised', value: counts.totalAuthorised, color: '#86efac', hint: 'Click to view all Authorised' },
-      { key: 'FINAL_VALIDATED_OK', label: 'Audited OK', value: counts.auditedOk, color: '#93c5fd', hint: 'Click to view Audited OK' },
-      { key: 'REJECTED', label: 'Rejected / Hold', value: counts.rejectedOrHold, color: '#fca5a5', hint: 'Rejected, Not OK & Locked (No Action)' },
-      { key: 'PERFORMANCE', label: 'PTW Performance', value: `${counts.ptwPerformance}%`, color: '#38bdf8', hint: 'Total Authorised / Total PTW (%)' }
+      { key: '', label: 'Total PTW', value: counts.total, color: '#f1f5f9', span: 3, clickable: true },
+      { key: 'PENDING_STAGE1', label: 'Pending Approver', value: counts.pendingStage1, color: '#fcd34d', span: 3, clickable: true },
+      { key: 'PENDING_STAGE2', label: 'Pending Authoriser', value: counts.pendingStage2, color: '#fdba74', span: 3, clickable: true },
+      { key: 'AUTHORISED', label: 'Total Authorised', value: counts.totalAuthorised, color: '#86efac', span: 3, clickable: true },
+      { key: 'FINAL_VALIDATED_OK', label: 'Audited OK', value: counts.auditedOk, color: '#93c5fd', span: 4, clickable: true },
+      { key: 'REJECTED', label: 'Rejected / Hold', value: counts.rejectedOrHold, color: '#fca5a5', span: 4, clickable: true },
+      { key: 'PERFORMANCE', label: 'PTW Performance', value: `${counts.ptwPerformance}%`, color: '#38bdf8', span: 4, clickable: false }
     ];
 
     containerEl.innerHTML = cards
       .map((card) => {
+        const spanClass = card.span === 4 ? 'kpi-span-4' : 'kpi-span-3';
+        if (!card.clickable) {
+          return `
+            <div class="kpi kpi-perf ${spanClass}" title="Total Authorised / Total PTW (%)">
+              <div class="num" style="color:${card.color};">${card.value}</div>
+              <div class="lbl">${card.label}</div>
+            </div>
+          `;
+        }
         const isActive = (activeStatus || '') === card.key;
         return `
-          <button type="button" class="kpi kpi-btn ${isActive ? 'kpi-active' : ''}" onclick="${onClickHandlerName}('${card.key}')" title="${card.hint}">
+          <button type="button" class="kpi kpi-btn ${spanClass} ${isActive ? 'kpi-active' : ''}" onclick="${onClickHandlerName}('${card.key}')">
             <div class="num" style="color:${card.color};">${card.value}</div>
             <div class="lbl">${card.label}</div>
-            <div class="kpi-sub">${card.hint}</div>
           </button>
         `;
       })

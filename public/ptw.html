@@ -361,8 +361,6 @@
       if (['APPROVED', 'APPROVED FOR WORK', 'AUTHORISED_FOR_WORK'].includes(s)) return 'st-ok';
       if (s.includes('REJECT') || s.includes('NOT_OK') || s === 'NOT OK') return 'st-bad';
       if (s.includes('LOCKED')) return 'st-locked';
-      // Merge EMERALD into ETEL for display
-      if (s && s.toUpperCase().includes('EMERALD')) return 'st-ok';
       return 'st-pending';
     }
 
@@ -584,7 +582,6 @@
           </h2>
           <div class="meta-grid">
             <div class="meta-item"><label>PTW Type</label><div>${record.ptwType}</div></div>
-            <div class="meta-item"><label>Build Partner</label><div><span class="chip" style="background:var(--card2);border-color:var(--border);">${record.buildPartner || 'All'}</span></div></div>
             <div class="meta-item"><label>Site ID</label><div>${record.siteId}</div></div>
             <div class="meta-item"><label>Site Name</label><div>${record.siteName}</div></div>
             <div class="meta-item"><label>Detected At</label><div>${fmtTime(record.createdAt)}</div></div>

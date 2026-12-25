@@ -27,29 +27,28 @@
     }
     header {
       background: linear-gradient(135deg, #0f172a, #1e3a5f);
-      padding: 18px 24px;
+      padding: 14px 20px;
       border-bottom: 1px solid var(--border);
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
-      gap: 12px;
+      gap: 10px;
     }
-    header h1 { margin: 0; font-size: 20px; }
-    header p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
-    .container { max-width: 1380px; margin: 0 auto; padding: 18px 24px 48px; }
+    header h1 { margin: 0; font-size: 18px; line-height: 1.2; }
+    .container { max-width: 1380px; margin: 0 auto; padding: 14px 16px 40px; }
     .grid-3 {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 14px;
-      margin-bottom: 16px;
+      gap: 12px;
+      margin-bottom: 14px;
     }
     @media (max-width: 980px) { .grid-3 { grid-template-columns: 1fr; } }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 14px;
-      padding: 16px;
+      padding: 14px;
     }
     .card h2 {
       margin: 0 0 10px;
@@ -60,30 +59,51 @@
     }
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-columns: repeat(12, minmax(0, 1fr));
       gap: 10px;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
-    @media (max-width: 1000px) { .kpi-grid { grid-template-columns: repeat(3, 1fr); } }
+    .kpi-span-3 { grid-column: span 3; }
+    .kpi-span-4 { grid-column: span 4; }
     .kpi {
-      background: var(--card);
+      background: linear-gradient(160deg, #152238, #101a2c);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 12px;
-      text-align: left;
+      padding: 12px 10px;
+      text-align: center;
       color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 68px;
       transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     }
-    .kpi-btn { cursor: pointer; font-family: inherit; }
+    .kpi-btn { cursor: pointer; font-family: inherit; width: 100%; }
     .kpi-btn:hover { border-color: var(--blue); transform: translateY(-1px); }
     .kpi-active {
       border-color: var(--blue);
       box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
-      background: #16233b;
+      background: linear-gradient(160deg, #1b2f4f, #14223a);
     }
-    .kpi .num { font-size: 24px; font-weight: 800; }
-    .kpi .lbl { font-size: 12px; font-weight: 700; color: #e2e8f0; margin-top: 3px; }
-    .kpi-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+    .kpi-perf {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: linear-gradient(160deg, #122943, #0f1d33);
+    }
+    .kpi .num { font-size: 24px; font-weight: 800; line-height: 1.1; }
+    .kpi .lbl { font-size: 11.5px; font-weight: 700; color: #cbd5e1; margin-top: 4px; line-height: 1.2; }
+    @media (max-width: 640px) {
+      header { padding: 12px 14px; }
+      header h1 { font-size: 16px; }
+      .container { padding: 10px 10px 32px; }
+      .kpi-grid { gap: 7px; margin-bottom: 12px; }
+      .kpi { padding: 10px 6px; min-height: 58px; border-radius: 10px; }
+      .kpi .num { font-size: 20px; }
+      .kpi .lbl { font-size: 10px; margin-top: 3px; }
+      .common-filter-card { padding: 10px; gap: 7px; }
+      .filter-grp { flex: 1 1 calc(50% - 7px); min-width: 120px; }
+      .filter-grp-wide { flex: 1 1 100% !important; }
+    }
     .common-filter-card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -188,20 +208,15 @@
 </head>
 <body>
   <header>
-    <div style="display:flex;align-items:center;gap:12px;">
-      <img src="/static/indus-africa-logo.png" alt="Indus Africa PTW" style="width:44px;height:44px;border-radius:10px;border:1px solid #334155;" />
-      <div>
-        <h1>Indus Africa PTW — Admin Automation Studio</h1>
-        <p>Watches <span class="mono" id="hdrDrivePath">G:\My Drive\Civil Checksheet Submissions</span> for <strong>UG-</strong> Excavation, Height &amp; Electrical PTWs</p>
-      </div>
+    <div style="display:flex;align-items:center;gap:11px;">
+      <img src="/static/indus-africa-logo.png" alt="Indus Africa PTW" style="width:38px;height:38px;border-radius:9px;border:1px solid #334155;" />
+      <h1>Indus Africa PTW — Admin Studio</h1>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button class="btn btn-blue" onclick="copyFieldLink()">📋 Copy Field Team Monitor Link</button>
-      <a class="btn btn-slate" href="/field" target="_blank">👁️ Open Field View</a>
-      <a class="btn btn-slate" href="/download/Indus-Africa-PTW-Admin.apk">📱 Admin APK</a>
-      <a class="btn btn-slate" href="/download/Indus-Africa-PTW-Field.apk">📱 Field APK</a>
-      <button class="btn btn-slate" onclick="scanDriveNow()">🔍 Scan Drive Now</button>
-      <a class="btn btn-green" href="/api/excel/download">📊 Download Excel Summary</a>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <button class="btn btn-sm btn-blue" onclick="copyFieldLink()">📋 Field Link</button>
+      <a class="btn btn-sm btn-slate" href="/field" target="_blank">👁️ Field View</a>
+      <button class="btn btn-sm btn-slate" onclick="scanDriveNow()">🔍 Scan</button>
+      <a class="btn btn-sm btn-green" href="/api/excel/download">📊 Excel</a>
     </div>
   </header>
 
@@ -249,9 +264,9 @@
 
     <!-- Common Filter Bar (drives both KPI Dashboard and PTW Details Table) -->
     <div class="common-filter-card">
-      <div class="filter-grp">
+      <div class="filter-grp filter-grp-wide">
         <label>Quick Date</label>
-        <div style="display:flex;gap:5px;">
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
           <button class="btn btn-sm btn-slate" onclick="setCommonDatePreset('today')">Today</button>
           <button class="btn btn-sm btn-slate" onclick="setCommonDatePreset('7d')">7D</button>
           <button class="btn btn-sm btn-slate" onclick="setCommonDatePreset('month')">Month</button>
@@ -366,7 +381,7 @@
     </div>
   </div>
 
-  <script src="/static/ptw-common.js"></script>
+  <script src="/static/ptw-common.js?v=20261225-2"></script>
   <script>
     let currentStatus = null;
     let allWorkflows = [];
@@ -449,7 +464,8 @@
         currentStatus = await stRes.json();
         allWorkflows = await ptwRes.json();
 
-        document.getElementById('hdrDrivePath').textContent = currentStatus.driveWatchDir;
+        const hdrPathEl = document.getElementById('hdrDrivePath');
+        if (hdrPathEl) hdrPathEl.textContent = currentStatus.driveWatchDir;
 
         // WhatsApp card
         const wa = currentStatus.whatsapp;

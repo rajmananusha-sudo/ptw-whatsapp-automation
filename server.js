@@ -45,27 +45,47 @@ const workflow = new WorkflowManager({
   excelFileName: EXCEL_REPORT_FILENAME
 });
 
-// Serve static assets with browser/edge caching
-app.use('/static', express.static(path.join(__dirname, 'public'), { maxAge: '1d' }));
+// Serve static assets: never stale-cache JS/CSS/HTML so APK WebViews always get updates
+app.use(
+  '/static',
+  express.static(path.join(__dirname, 'public'), {
+    setHeaders: (res, filePath) => {
+      if (/\.(js|css|html)$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+      }
+    }
+  })
+);
 
 // Ultra-fast health check for Render (must respond in <5s even under load)
 app.get('/healthz', (req, res) => {
   res.status(200).type('text/plain').send('ok');
 });
 
+function sendNoCacheHtml(res, filePath) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.sendFile(filePath);
+}
+
 // Admin Dashboard
 app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  sendNoCacheHtml(res, path.join(__dirname, 'public', 'index.html'));
 });
 
 // Mobile Stage Review & Capture Portal
 app.get('/ptw/:token', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'ptw.html'));
+  sendNoCacheHtml(res, path.join(__dirname, 'public', 'ptw.html'));
 });
 
 // Read-Only Field Team Monitor & Download Portal
 app.get('/field', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'field.html'));
+  sendNoCacheHtml(res, path.join(__dirname, 'public', 'field.html'));
 });
 
 // Direct Android APK Download Redirects
