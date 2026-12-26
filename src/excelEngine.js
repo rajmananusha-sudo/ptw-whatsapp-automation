@@ -28,18 +28,32 @@ function extractBuildPartner(record) {
   if (/\bTESLA\b/.test(upper)) return 'TESLA';
   if (/\bNETIS\b/.test(upper)) return 'NETIS';
   if (/^E\s*TEL\b/.test(upper) || /\bEMERALD\b/.test(upper)) return 'ETEL';
+  if (/\bINNOVIS\b/.test(upper)) return 'INNOVIS';
   return upper;
 }
 
-function buildComplianceData(records) {
+function isExcExcluded(siteDepths, siteId) {
+  const info = siteDepths && siteDepths[siteId];
+  if (!info) return false;
+  return Boolean(
+    info.excExcluded === true ||
+    (info.foundationDepthM !== null && info.foundationDepthM !== undefined && Number(info.foundationDepthM) < 1.8)
+  );
+}
+
+function buildComplianceData(records, siteDepths = {}) {
   const siteMap = new Map();
   for (const r of records || []) {
     const siteId = String(r.siteId || 'UNKNOWN').trim();
     if (!siteMap.has(siteId)) {
+      const excExcluded = isExcExcluded(siteDepths, siteId);
+      const depthInfo = siteDepths && siteDepths[siteId];
       siteMap.set(siteId, {
         siteId,
         siteName: r.siteName || '—',
         buildPartner: extractBuildPartner(r),
+        excExcluded,
+        foundationDepthM: depthInfo ? depthInfo.foundationDepthM : null,
         excTotal: 0,
         excAuth: 0,
         hgtTotal: 0,
@@ -73,24 +87,30 @@ function buildComplianceData(records) {
   }
 
   const sites = Array.from(siteMap.values()).map((s) => {
-    const excGap = Math.max(0, 2 - s.excAuth);
+    const excRequired = s.excExcluded ? 0 : 2;
+    const totalRequired = s.excExcluded ? 4 : 6;
+    const relevantAuth = s.excExcluded ? (s.hgtAuth + s.elcAuth) : s.totalAuth;
+    const excGap = s.excExcluded ? 0 : Math.max(0, 2 - s.excAuth);
     const hgtGap = Math.max(0, 2 - s.hgtAuth);
     const elcGap = Math.max(0, 2 - s.elcAuth);
-    const totalScore = Math.min(s.excAuth, 2) + Math.min(s.hgtAuth, 2) + Math.min(s.elcAuth, 2);
-    const compliancePct = Math.round((totalScore / 6) * 100);
-    const compliant = excGap === 0 && hgtGap === 0 && elcGap === 0 && s.totalAuth >= 6;
+    const totalScore = (s.excExcluded ? 0 : Math.min(s.excAuth, 2)) + Math.min(s.hgtAuth, 2) + Math.min(s.elcAuth, 2);
+    const compliancePct = Math.round((totalScore / totalRequired) * 100);
+    const compliant = excGap === 0 && hgtGap === 0 && elcGap === 0 && relevantAuth >= totalRequired;
     const gaps = [];
     if (excGap > 0) gaps.push(`Exc: -${excGap}`);
     if (hgtGap > 0) gaps.push(`Hgt: -${hgtGap}`);
     if (elcGap > 0) gaps.push(`Elc: -${elcGap}`);
     return {
       ...s,
+      excRequired,
+      totalRequired,
+      relevantAuth,
       excGap,
       hgtGap,
       elcGap,
       compliancePct,
       compliant,
-      shortfall: gaps.length ? gaps.join(', ') : 'None'
+      shortfall: gaps.length ? gaps.join(', ') : (s.excExcluded ? 'None (Exc <1.8m Exempt)' : 'None')
     };
   });
 
@@ -183,7 +203,7 @@ function statusFill(status) {
   return 'F3F4F6';
 }
 
-async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_Summary_Report.xlsx') {
+async function generateExcelReport(records, watchDir, fileName = 'PTW_Workflow_Summary_Report.xlsx', siteDepths = {}) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'PTW WhatsApp Automation';
   workbook.created = new Date();
@@ -298,9 +318,9 @@ const types = ['Excavation PTW', 'Height PTW', 'Electrical PTW'];
   }
 
   // ========================
-  // 2. SITE COMPLIANCE (Min 2 Exc / 2 Hgt / 2 Elc = 6 Auth)
+  // 2. SITE COMPLIANCE (Min 2 Exc / 2 Hgt / 2 Elc = 6 Auth; Exc exempt if Depth < 1.8m)
   // ========================
-  const { sites: complianceSites, partners: partnerStats } = buildComplianceData(records);
+  const { sites: complianceSites, partners: partnerStats } = buildComplianceData(records, siteDepths);
 
   const complianceSheet = workbook.addWorksheet('Site Compliance', {
     views: [{ state: 'frozen', ySplit: 3 }]
@@ -320,7 +340,7 @@ const types = ['Excavation PTW', 'Height PTW', 'Electrical PTW'];
 
   complianceSheet.mergeCells('A2:K2');
   const complianceSub = complianceSheet.getCell('A2');
-  complianceSub.value = `Generated: ${formatDisplayTime(new Date().toISOString())} | Total Sites: ${totalSitesCount} | Compliant: ${compliantCount} (${overallSitePct}%) | Non-Compliant: ${totalSitesCount - compliantCount} | EMERALD merged into ETEL`;
+  complianceSub.value = `Generated: ${formatDisplayTime(new Date().toISOString())} | Total Sites: ${totalSitesCount} | Compliant: ${compliantCount} (${overallSitePct}%) | Non-Compliant: ${totalSitesCount - compliantCount} | EMERALD->ETEL & INNOVIS TELECOM->INNOVIS | Depth <1.8m exempts Excavation`;
   complianceSub.font = { italic: true, size: 10, color: { argb: 'FF475569' } };
   complianceSheet.getRow(2).height = 20;
 
@@ -341,14 +361,15 @@ const types = ['Excavation PTW', 'Height PTW', 'Electrical PTW'];
   complianceSheet.autoFilter = 'A3:K3';
 
   for (const s of complianceSites) {
+    const excLabel = s.excExcluded ? `Exempt (<1.8m)${s.excAuth ? ` [${s.excAuth}]` : ''}` : `${s.excAuth} / 2`;
     const row = complianceSheet.addRow([
       s.siteId,
       s.siteName,
       s.buildPartner,
-      `${s.excAuth} / 2`,
+      excLabel,
       `${s.hgtAuth} / 2`,
       `${s.elcAuth} / 2`,
-      `${s.totalAuth} / 6`,
+      `${s.relevantAuth} / ${s.totalRequired}`,
       s.totalRaised,
       `${s.compliancePct}%`,
       s.shortfall,
@@ -363,7 +384,7 @@ const types = ['Excavation PTW', 'Height PTW', 'Electrical PTW'];
         right: { style: 'thin', color: { argb: 'FFE2E8F0' } }
       };
       if (idx === 4) {
-        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: s.excAuth >= 2 ? 'FFDCFCE7' : 'FFFEF3C7' } };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: s.excExcluded ? 'FFE0F2FE' : (s.excAuth >= 2 ? 'FFDCFCE7' : 'FFFEF3C7') } };
       } else if (idx === 5) {
         c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: s.hgtAuth >= 2 ? 'FFDCFCE7' : 'FFFEF3C7' } };
       } else if (idx === 6) {
@@ -397,7 +418,7 @@ const types = ['Excavation PTW', 'Height PTW', 'Electrical PTW'];
 
   partnerSheet.mergeCells('A2:K2');
   const pSub = partnerSheet.getCell('A2');
-  pSub.value = `Generated: ${formatDisplayTime(new Date().toISOString())} | Note: EMERALD records are merged under ETEL`;
+  pSub.value = `Generated: ${formatDisplayTime(new Date().toISOString())} | Note: EMERALD merged under ETEL; INNOVIS TELECOM merged under INNOVIS`;
   pSub.font = { italic: true, size: 10, color: { argb: 'FF475569' } };
   partnerSheet.getRow(2).height = 20;
 

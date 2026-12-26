@@ -25,7 +25,8 @@ function defaultState() {
     knownFiles: {}, // normalizedDrivePath -> { hash, size, lastSeenAt, status: 'baselined' | 'tracked' }
     records: {},    // ptwId -> PTW workflow record
     tokens: {},     // stageToken -> { ptwId, stage: 1|2|3, createdAt }
-    logs: []        // recent activity logs
+    logs: [],       // recent activity logs
+    siteDepths: {}  // siteId -> { foundationDepthM: number | null, taggedBy: string, taggedAt: string }
   };
 }
 
@@ -100,7 +101,8 @@ class Store {
           knownFiles: parsed.knownFiles || {},
           records: parsed.records || {},
           tokens: parsed.tokens || {},
-          logs: Array.isArray(parsed.logs) ? parsed.logs : []
+          logs: Array.isArray(parsed.logs) ? parsed.logs : [],
+          siteDepths: parsed.siteDepths || {}
         };
       }
     } catch (err) {
@@ -223,6 +225,63 @@ class Store {
     this.state.records[record.id] = record;
     this.save();
     return record;
+  }
+
+  // ---- Foundation Depth Tagging ----
+
+  getSiteDepths() {
+    return this.state.siteDepths || {};
+  }
+
+  /**
+   * Tag or untag a site's foundation depth (< 1.8m excludes Excavation PTW from compliance).
+   */
+  setSiteDepth(siteId, { excExcluded, foundationDepthM = null, taggedBy = 'Admin' } = {}) {
+    const cleanId = String(siteId || '').trim();
+    if (!cleanId) throw new Error('siteId is required');
+    if (!this.state.siteDepths) this.state.siteDepths = {};
+
+    const depthVal =
+      foundationDepthM !== null && foundationDepthM !== undefined && foundationDepthM !== ''
+        ? Number(foundationDepthM)
+        : null;
+    const isExcluded = Boolean(
+      excExcluded === true || (depthVal !== null && Number.isFinite(depthVal) && depthVal < 1.8)
+    );
+
+    if (!isExcluded) {
+      delete this.state.siteDepths[cleanId];
+      this.save();
+      return null;
+    }
+
+    this.state.siteDepths[cleanId] = {
+      excExcluded: true,
+      foundationDepthM: Number.isFinite(depthVal) ? depthVal : null,
+      taggedBy: String(taggedBy || 'Admin').trim(),
+      taggedAt: new Date().toISOString()
+    };
+    this.save();
+    return this.state.siteDepths[cleanId];
+  }
+
+  /**
+   * Get the foundation depth tag for a site.
+   */
+  getSiteFoundationDepth(siteId) {
+    return (this.state.siteDepths || {})[siteId];
+  }
+
+  /**
+   * Check if foundation depth is tagged and < 1.8m (meaning excavation PTW not required).
+   */
+  isExcavationExcludedByDepth(siteId) {
+    const depthInfo = this.getSiteFoundationDepth(siteId);
+    if (!depthInfo) return false;
+    return Boolean(
+      depthInfo.excExcluded === true ||
+      (depthInfo.foundationDepthM !== null && depthInfo.foundationDepthM !== undefined && depthInfo.foundationDepthM < 1.8)
+    );
   }
 }
 

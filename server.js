@@ -338,6 +338,31 @@ app.get('/api/ptws', (req, res) => {
   res.json(store.getAllRecords().map(summarizeAdminRecord));
 });
 
+app.get('/api/sites/depths', (req, res) => {
+  res.json({ ok: true, siteDepths: store.getSiteDepths() });
+});
+
+app.put('/api/sites/:siteId/depth', (req, res) => {
+  try {
+    const siteId = decodeURIComponent(req.params.siteId || '').trim();
+    if (!siteId) return res.status(400).json({ ok: false, error: 'siteId is required' });
+    const { excExcluded, foundationDepthM, taggedBy } = req.body || {};
+    const entry = store.setSiteDepth(siteId, { excExcluded, foundationDepthM, taggedBy });
+    store.addLog(
+      'info',
+      entry
+        ? `Site ${siteId} tagged as Foundation Depth < 1.8m (Excavation PTW excluded from compliance).`
+        : `Site ${siteId} Foundation Depth < 1.8m exclusion cleared (Excavation PTW required).`
+    );
+    setImmediate(() => {
+      workflow.refreshExcel().catch(() => {});
+    });
+    res.json({ ok: true, siteId, depth: entry, siteDepths: store.getSiteDepths() });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
 app.get('/api/ptws/:id/pdf', async (req, res) => {
   const rec = store.getRecord(req.params.id);
   if (!rec) return res.status(404).send('PTW not found');

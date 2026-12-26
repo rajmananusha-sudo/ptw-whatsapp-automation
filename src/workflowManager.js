@@ -1272,7 +1272,8 @@ class WorkflowManager {
     this.excelQueue = this.excelQueue
       .then(async () => {
         const records = this.store.getAllRecords();
-        const res = await generateExcelReport(records, this.watchDir, this.excelFileName);
+        const siteDepths = this.store.getSiteDepths();
+        const res = await generateExcelReport(records, this.watchDir, this.excelFileName, siteDepths);
         if (res.driveError) {
           this.store.addLog('warn', `Excel saved locally, Drive copy deferred: ${res.driveError}`);
         }

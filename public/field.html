@@ -129,6 +129,22 @@
     .btn-sm { padding: 6px 10px; font-size: 11.5px; }
     .btn-green { background: var(--green); }
     .btn-slate { background: #334155; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+    .tab-btn {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 9px 15px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: rgba(59, 130, 246, 0.22);
+      border-color: var(--blue);
+      color: #bfdbfe;
+    }
     .pill {
       display: inline-block;
       padding: 3px 9px;
@@ -205,6 +221,11 @@
 
     <div class="kpi-grid" id="kpiGrid"></div>
 
+    <div class="tabs">
+      <button id="fieldTabBtn-tracking" class="tab-btn active" onclick="switchFieldTab('tracking', this)">📋 PTW Tracking</button>
+      <button id="fieldTabBtn-compliance" class="tab-btn" onclick="switchFieldTab('compliance', this)">🏗️ Site Compliance</button>
+    </div>
+
     <div class="card" id="fieldTableCard">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
         <div>
@@ -230,14 +251,64 @@
         </table>
       </div>
     </div>
+
+    <!-- Site Compliance Section for Field View (Min 2 Exc / 2 Hgt / 2 Elc = 6 Auth) -->
+    <div id="fieldComplianceSection" class="card" style="display:none;">
+      <h2 style="flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <span>Site Compliance (Min 2 Exc / 2 Hgt / 2 Elc)</span>
+      </h2>
+      <div id="fieldComplianceSummary" class="kpi-grid" style="margin-bottom:14px;"></div>
+      <h3 style="margin:6px 0 8px;font-size:13.5px;color:#93c5fd;">Build Partner Performance</h3>
+      <div style="overflow-x:auto;margin-bottom:16px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Build Partner</th>
+              <th>Sites</th>
+              <th>Compliant</th>
+              <th>Pending</th>
+              <th>Site %</th>
+              <th>PTW Auth %</th>
+            </tr>
+          </thead>
+          <tbody id="fieldPartnerPerfTbody"></tbody>
+        </table>
+      </div>
+      <h3 style="margin:6px 0 8px;font-size:13.5px;color:#93c5fd;">Site-by-Site Tracker (<span id="fieldCompSiteCount">0</span>)</h3>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Site ID / Name</th>
+              <th>Partner</th>
+              <th>Excavation</th>
+              <th>Height</th>
+              <th>Electrical</th>
+              <th>Total</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="fieldSiteComplianceTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
   </div>
 
-  <script src="/static/ptw-common.js?v=20261225-3"></script>
+  <script src="/static/ptw-common.js?v=20261226-1"></script>
   <script>
     let allRecords = [];
+    let siteDepths = {};
     let activeStatusFilter = '';
     const fmtTime = PTWCommon.fmtTime;
     const pillForStatus = PTWCommon.pillForStatus;
+
+    function switchFieldTab(name, btn) {
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      document.getElementById('fieldTableCard').style.display = name === 'tracking' ? 'block' : 'none';
+      document.getElementById('fieldComplianceSection').style.display = name === 'compliance' ? 'block' : 'none';
+    }
 
     function getCommonFilterState() {
       return {
@@ -271,13 +342,19 @@
 
     function selectKpiFilter(statusKey) {
       activeStatusFilter = statusKey || '';
+      switchFieldTab('tracking', document.getElementById('fieldTabBtn-tracking'));
       applyCommonFilters();
       document.getElementById('fieldTableCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     async function loadFieldPtws() {
-      const res = await fetch('/api/field/ptws');
+      const [res, depthRes] = await Promise.all([
+        fetch('/api/field/ptws'),
+        fetch('/api/sites/depths')
+      ]);
       allRecords = await res.json();
+      const depthJson = await depthRes.json().catch(() => ({}));
+      siteDepths = depthJson.siteDepths || {};
       applyCommonFilters();
     }
 
@@ -288,6 +365,7 @@
       const counts = PTWCommon.computeKpiCounts(baseList);
       PTWCommon.renderKpiGrid(document.getElementById('kpiGrid'), counts, f.status, 'selectKpiFilter');
       renderTable(baseList, f);
+      renderFieldSiteCompliance(baseList);
     }
 
     function renderTable(baseList, f) {
@@ -363,6 +441,70 @@
           </tr>
         `;
       }).join('');
+    }
+
+    // Site Compliance rendering for Field View
+    function renderFieldSiteCompliance(baseList) {
+      const data = PTWCommon.computeSiteCompliance(baseList, siteDepths);
+      const sm = data.summary;
+
+      // Summary KPIs
+      document.getElementById('fieldComplianceSummary').innerHTML = `
+        <div class="kpi kpi-span-3">
+          <div class="num" style="color:#f1f5f9;">${sm.totalSites}</div>
+          <div class="lbl">Total Sites</div>
+        </div>
+        <div class="kpi kpi-span-3">
+          <div class="num" style="color:#86efac;">${sm.compliantSites}</div>
+          <div class="lbl">Compliant</div>
+        </div>
+        <div class="kpi kpi-span-3">
+          <div class="num" style="color:#fca5a5;">${sm.nonCompliantSites}</div>
+          <div class="lbl">Non-Compliant</div>
+        </div>
+        <div class="kpi kpi-perf kpi-span-3">
+          <div class="num" style="color:#38bdf8;">${sm.siteCompliancePct}%</div>
+          <div class="lbl">Site Compliance</div>
+        </div>
+      `;
+
+      // Partner Performance table
+      const partnerBody = document.getElementById('fieldPartnerPerfTbody');
+      if (!data.partners.length) {
+        partnerBody.innerHTML = `<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:16px;">No partner data for current filter.</td></tr>`;
+      } else {
+        partnerBody.innerHTML = data.partners.map((g) => `
+          <tr>
+            <td><strong>${g.buildPartner}</strong></td>
+            <td>${g.totalSites}</td>
+            <td style="color:#86efac;font-weight:700;">${g.compliantSites}</td>
+            <td style="color:#fca5a5;font-weight:700;">${g.nonCompliantSites}</td>
+            <td><span class="pill ${g.siteCompliancePct >= 80 ? 'pill-ok' : g.siteCompliancePct >= 50 ? 'pill-warn' : 'pill-bad'}">${g.siteCompliancePct}%</span></td>
+            <td>${g.ptwAuthPct}% (${g.totalAuth}/${g.totalRaised})</td>
+          </tr>
+        `).join('');
+      }
+
+      // Site-by-Site Tracker
+      const siteBody = document.getElementById('fieldSiteComplianceTbody');
+      const countEl = document.getElementById('fieldCompSiteCount');
+      countEl.textContent = data.sites.length;
+      if (!data.sites.length) {
+        siteBody.innerHTML = `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:16px;">No sites match the current filter.</td></tr>`;
+      } else {
+        const badge = (auth, req) => `<span class="pill ${auth >= req ? 'pill-ok' : 'pill-warn'}">${auth}/${req}</span>`;
+        siteBody.innerHTML = data.sites.map((s) => `
+          <tr>
+            <td><strong>${s.siteId}</strong><br/><span style="font-size:11px;color:var(--muted);">${s.siteName}</span></td>
+            <td><span class="pill pill-locked">${s.buildPartner}</span></td>
+            <td>${s.excExcluded ? '<span class="pill pill-info">Exempt (&lt;1.8m)</span>' : badge(s.excAuth, 2)}</td>
+            <td>${badge(s.hgtAuth, 2)}</td>
+            <td>${badge(s.elcAuth, 2)}</td>
+            <td>${badge(s.relevantAuth, s.totalRequired)}</td>
+            <td><span class="pill ${s.compliant ? 'pill-ok' : 'pill-bad'}">${s.compliant ? 'COMPLIANT' : 'PENDING'}</span></td>
+          </tr>
+        `).join('');
+      }
     }
 
     loadFieldPtws();

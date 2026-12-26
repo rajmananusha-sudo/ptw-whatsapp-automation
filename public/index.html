@@ -339,10 +339,16 @@
 
     <!-- Tab 1b: Site Compliance (Admin Only: Min 2 Exc / 2 Hgt / 2 Elc = 6 Auth) -->
     <div id="tab-compliance" class="card" style="display:none;">
-      <h2 style="flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+      <h2 style="flex-wrap:wrap;gap:8px;margin-bottom:10px;">
         <span>Site Compliance (Min 2 Exc / 2 Hgt / 2 Elc)</span>
         <a class="btn btn-sm btn-green" href="/api/excel/download">📊 Detailed Excel Report</a>
       </h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+        <button id="compSub-all" class="btn btn-sm btn-blue" onclick="setComplianceSubFilter('all', this)">All Sites</button>
+        <button id="compSub-pending" class="btn btn-sm btn-slate" onclick="setComplianceSubFilter('pending', this)">Pending</button>
+        <button id="compSub-compliant" class="btn btn-sm btn-slate" onclick="setComplianceSubFilter('compliant', this)">Compliant</button>
+        <button id="compSub-depth18" class="btn btn-sm btn-slate" onclick="setComplianceSubFilter('depth18', this)">Depth &lt;1.8m (Exc Exempt)</button>
+      </div>
       <div id="complianceSummaryGrid" class="kpi-grid" style="margin-bottom:14px;"></div>
 
       <h3 style="margin:6px 0 8px;font-size:13.5px;color:#93c5fd;">Build Partner Performance</h3>
@@ -426,10 +432,12 @@
     </div>
   </div>
 
-  <script src="/static/ptw-common.js?v=20261225-3"></script>
+  <script src="/static/ptw-common.js?v=20261226-1"></script>
   <script>
     let currentStatus = null;
     let allWorkflows = [];
+    let siteDepths = {};
+    let compSubFilter = 'all';
     let contactsData = null;
     let isRefreshing = false;
     let activeStatusFilter = '';
@@ -484,6 +492,38 @@
       renderSiteCompliance(baseList);
     }
 
+    function setComplianceSubFilter(mode, btn) {
+      compSubFilter = mode || 'all';
+      ['all', 'pending', 'compliant', 'depth18'].forEach((k) => {
+        const el = document.getElementById(`compSub-${k}`);
+        if (el) el.className = `btn btn-sm ${k === compSubFilter ? 'btn-blue' : 'btn-slate'}`;
+      });
+      applyCommonFilters();
+    }
+
+    async function toggleSiteDepth(siteId, excludeExc) {
+      try {
+        const res = await fetch(`/api/sites/${encodeURIComponent(siteId)}/depth`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            excExcluded: Boolean(excludeExc),
+            foundationDepthM: excludeExc ? 1.5 : null,
+            taggedBy: 'Admin'
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          alert(data.error || 'Failed to update site foundation depth');
+          return;
+        }
+        siteDepths = data.siteDepths || {};
+        applyCommonFilters();
+      } catch (err) {
+        alert('Error updating foundation depth: ' + err.message);
+      }
+    }
+
     function renderSiteCompliance(baseList) {
       const sumEl = document.getElementById('complianceSummaryGrid');
       const partnerBody = document.getElementById('partnerPerfTbody');
@@ -491,7 +531,7 @@
       const countEl = document.getElementById('compSiteCount');
       if (!sumEl || !partnerBody || !siteBody) return;
 
-      const data = PTWCommon.computeSiteCompliance(baseList);
+      const data = PTWCommon.computeSiteCompliance(baseList, siteDepths);
       const sm = data.summary;
       sumEl.innerHTML = `
         <div class="kpi kpi-span-3">
@@ -500,7 +540,7 @@
         </div>
         <div class="kpi kpi-span-3">
           <div class="num" style="color:#86efac;">${sm.compliantSites}</div>
-          <div class="lbl">Compliant (2+2+2)</div>
+          <div class="lbl">Compliant</div>
         </div>
         <div class="kpi kpi-span-3">
           <div class="num" style="color:#fca5a5;">${sm.nonCompliantSites}</div>
@@ -527,22 +567,39 @@
         `).join('');
       }
 
-      if (countEl) countEl.textContent = data.sites.length;
-      if (!data.sites.length) {
+      let displaySites = data.sites;
+      if (compSubFilter === 'pending') displaySites = displaySites.filter((s) => !s.compliant);
+      else if (compSubFilter === 'compliant') displaySites = displaySites.filter((s) => s.compliant);
+      else if (compSubFilter === 'depth18') displaySites = displaySites.filter((s) => s.excExcluded);
+
+      if (countEl) countEl.textContent = displaySites.length;
+      if (!displaySites.length) {
         siteBody.innerHTML = `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:16px;">No sites match the current filter.</td></tr>`;
       } else {
         const badge = (auth, req) => `<span class="pill ${auth >= req ? 'pill-ok' : 'pill-warn'}">${auth}/${req}</span>`;
-        siteBody.innerHTML = data.sites.map((s) => `
-          <tr>
-            <td><strong>${s.siteId}</strong><br/><span style="font-size:11px;color:var(--muted);">${s.siteName}</span></td>
-            <td><span class="pill pill-locked">${s.buildPartner}</span></td>
-            <td>${badge(s.excAuth, 2)}</td>
-            <td>${badge(s.hgtAuth, 2)}</td>
-            <td>${badge(s.elcAuth, 2)}</td>
-            <td>${badge(s.totalAuth, 6)}</td>
-            <td><span class="pill ${s.compliant ? 'pill-ok' : 'pill-bad'}">${s.compliant ? 'COMPLIANT' : 'PENDING'}</span></td>
-          </tr>
-        `).join('');
+        siteBody.innerHTML = displaySites.map((s) => {
+          const safeSiteId = s.siteId.replace(/'/g, "\\'");
+          const excCell = s.excExcluded
+            ? `<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">
+                 <span class="pill pill-info">Exempt (&lt;1.8m)</span>
+                 <button type="button" class="btn btn-sm btn-slate" style="padding:2px 6px;font-size:10px;" onclick="toggleSiteDepth('${safeSiteId}', false)">✕ Restore Exc</button>
+               </div>`
+            : `<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">
+                 ${badge(s.excAuth, 2)}
+                 <button type="button" class="btn btn-sm btn-amber" style="padding:2px 6px;font-size:10px;" onclick="toggleSiteDepth('${safeSiteId}', true)">Tag &lt;1.8m</button>
+               </div>`;
+          return `
+            <tr>
+              <td><strong>${s.siteId}</strong><br/><span style="font-size:11px;color:var(--muted);">${s.siteName}</span></td>
+              <td><span class="pill pill-locked">${s.buildPartner}</span></td>
+              <td>${excCell}</td>
+              <td>${badge(s.hgtAuth, 2)}</td>
+              <td>${badge(s.elcAuth, 2)}</td>
+              <td>${badge(s.relevantAuth, s.totalRequired)}</td>
+              <td><span class="pill ${s.compliant ? 'pill-ok' : 'pill-bad'}">${s.compliant ? 'COMPLIANT' : 'PENDING'}</span></td>
+            </tr>
+          `;
+        }).join('');
       }
     }
 
@@ -568,9 +625,15 @@
       if (isRefreshing) return;
       isRefreshing = true;
       try {
-        const [stRes, ptwRes] = await Promise.all([fetch('/api/status'), fetch('/api/ptws')]);
+        const [stRes, ptwRes, depthRes] = await Promise.all([
+          fetch('/api/status'),
+          fetch('/api/ptws'),
+          fetch('/api/sites/depths')
+        ]);
         currentStatus = await stRes.json();
         allWorkflows = await ptwRes.json();
+        const depthJson = await depthRes.json().catch(() => ({}));
+        siteDepths = depthJson.siteDepths || {};
 
         const hdrPathEl = document.getElementById('hdrDrivePath');
         if (hdrPathEl) hdrPathEl.textContent = currentStatus.driveWatchDir;

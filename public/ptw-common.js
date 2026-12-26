@@ -82,6 +82,7 @@
     if (/\bTESLA\b/.test(upper)) return 'TESLA';
     if (/\bNETIS\b/.test(upper)) return 'NETIS';
     if (/^E\s*TEL\b/.test(upper) || /\bEMERALD\b/.test(upper)) return 'ETEL';
+    if (/\bINNOVIS\b/.test(upper)) return 'INNOVIS';
     return upper;
   }
 
@@ -183,15 +184,29 @@
     return s;
   }
 
-  function computeSiteCompliance(records) {
+  function isSiteExcExcluded(siteDepths, siteId) {
+    const info = siteDepths && siteDepths[siteId];
+    if (!info) return false;
+    return Boolean(
+      info.excExcluded === true ||
+      (info.foundationDepthM !== null && info.foundationDepthM !== undefined && Number(info.foundationDepthM) < 1.8)
+    );
+  }
+
+  function computeSiteCompliance(records, siteDepths) {
+    const depths = siteDepths || {};
     const siteMap = new Map();
     for (const r of records || []) {
       const siteId = String(r.siteId || 'UNKNOWN').trim();
       if (!siteMap.has(siteId)) {
+        const excExcluded = isSiteExcExcluded(depths, siteId);
+        const depthInfo = depths[siteId];
         siteMap.set(siteId, {
           siteId,
           siteName: r.siteName || '-',
           buildPartner: extractBuildPartner(r) || 'UNKNOWN',
+          excExcluded,
+          foundationDepthM: depthInfo ? depthInfo.foundationDepthM : null,
           excAuth: 0,
           excTotal: 0,
           hgtAuth: 0,
@@ -225,10 +240,14 @@
     }
 
     const sites = Array.from(siteMap.values()).map((s) => {
-      const score = Math.min(s.excAuth, 2) + Math.min(s.hgtAuth, 2) + Math.min(s.elcAuth, 2);
-      const compliancePct = Math.round((score / 6) * 100);
-      const compliant = s.excAuth >= 2 && s.hgtAuth >= 2 && s.elcAuth >= 2 && s.totalAuth >= 6;
-      return { ...s, compliancePct, compliant };
+      const excRequired = s.excExcluded ? 0 : 2;
+      const totalRequired = s.excExcluded ? 4 : 6;
+      const relevantAuth = s.excExcluded ? (s.hgtAuth + s.elcAuth) : s.totalAuth;
+      const score = (s.excExcluded ? 0 : Math.min(s.excAuth, 2)) + Math.min(s.hgtAuth, 2) + Math.min(s.elcAuth, 2);
+      const compliancePct = Math.round((score / totalRequired) * 100);
+      const excOk = s.excExcluded ? true : s.excAuth >= 2;
+      const compliant = excOk && s.hgtAuth >= 2 && s.elcAuth >= 2 && relevantAuth >= totalRequired;
+      return { ...s, excRequired, totalRequired, relevantAuth, compliancePct, compliant };
     });
 
     sites.sort((a, b) => {
