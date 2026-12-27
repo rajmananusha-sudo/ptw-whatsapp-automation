@@ -6,7 +6,7 @@ const sharp = require('sharp');
 sharp.cache(false);
 sharp.concurrency(1);
 const { PDFDocument, PDFName, PDFRawStream } = require('pdf-lib');
-const { createWorker } = require('tesseract.js');
+const { createWorker, PSM } = require('tesseract.js');
 const {
   normalizeUgandaPhone,
   createInitialBoqItems,
@@ -17,6 +17,7 @@ let boqOcrWorker = null;
 async function getBoqOcrWorker() {
   if (!boqOcrWorker) {
     boqOcrWorker = await createWorker('eng');
+    await boqOcrWorker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
   }
   return boqOcrWorker;
 }
@@ -51,11 +52,11 @@ async function preprocessImageForOcr(rawImgBuf) {
   try {
     const meta = await sharp(rawImgBuf).metadata();
     if (!meta.width || meta.width < 10) return rawImgBuf;
-    const targetW = Math.min(2000, Math.max(meta.width, Math.round(meta.width * 2.1)));
+    const targetW = Math.min(2200, Math.max(meta.width, Math.round(meta.width * 2.3)));
     return await sharp(rawImgBuf)
       .resize({ width: targetW })
       .grayscale()
-      .normalize()
+      .linear(1.25, -20)
       .sharpen()
       .png()
       .toBuffer();
@@ -211,14 +212,18 @@ function lookupContactPhoneByName(name, contacts = {}) {
 }
 
 function parseNumberToken(tok) {
-  const cleaned = String(tok || '').replace(/,/g, '').trim();
+  // Strip thousands commas AND OCR-misread thousands dots (e.g. 1.507.500 or 1.800 or 47.000)
+  const cleaned = String(tok || '')
+    .replace(/,/g, '')
+    .replace(/\.(?=\d{3}(?:\D|$))/g, '')
+    .trim();
   if (!cleaned) return NaN;
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : NaN;
 }
 
 function extractQtyFromRowText(afterCode, price) {
-  const numTokens = afterCode.match(/\b\d{1,3}(?:,\d{3})*(?:\.\d+)?\b|\b\d+(?:\.\d+)?\b/g) || [];
+  const numTokens = afterCode.match(/\b\d{1,3}(?:[.,]\d{3})+(?:\.\d{1,2})?\b|\b\d+(?:\.\d{1,2})?\b/g) || [];
   const nums = numTokens.map(parseNumberToken).filter((n) => Number.isFinite(n) && n >= 0);
   if (nums.length === 0) return 0;
 
@@ -228,6 +233,14 @@ function extractQtyFromRowText(afterCode, price) {
   const lastNum = nums[nums.length - 1];
   if (price > 0 && nums.length >= 2 && lastNum >= price && lastNum % price === 0) {
     return lastNum / price;
+  }
+
+  // 2. Explicit Qty column right before Amount at end of row (e.g., [200000, 2, 800000] or [2974930, 1, 2974980])
+  if (nums.length >= 2 && price >= 1000) {
+    const prevNum = nums[nums.length - 2];
+    if (prevNum > 0 && prevNum <= 500 && lastNum >= price * 0.5) {
+      return prevNum;
+    }
   }
 
   const priceIdx = price > 0 ? nums.findIndex((n) => Math.abs(n - price) < 1) : -1;
@@ -279,7 +292,7 @@ function parseBoqLineItemsFromText(text) {
     if (!code) continue;
     const suffix = code.slice(-3); // e.g. '197', '200', '202'
     const ocrCodeRe = new RegExp(
-      `(?:BA|EA|8A)[-.:\\s]*[3S8]00000[-.:\\s]*[CG0O][-.:\\s]*00[-.:\\s]*[Z27]{1,3}[-.:\\s]*[Z27]{1,3}[-.:\\s]*${suffix}\\b`,
+      `(?:BA|EA|8A)[-.:\\s]*[23S8]00000[-.:\\s]*[CG0O][-.:\\s]*00[-.:\\s]*[Z27]{1,3}[-.:\\s]*[Z27]{1,3}[-.:\\s]*${suffix}\\b`,
       'i'
     );
 
