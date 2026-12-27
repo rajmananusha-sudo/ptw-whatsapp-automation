@@ -152,6 +152,38 @@
       font-weight: 700;
       cursor: pointer;
     }
+    .stream-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .stream-tab-btn {
+      background: var(--card);
+      border: 2px solid var(--border);
+      color: #cbd5e1;
+      padding: 16px 20px;
+      border-radius: 14px;
+      font-size: 19px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      transition: all 0.15s ease;
+    }
+    .stream-tab-btn:hover {
+      border-color: var(--blue);
+      transform: translateY(-1px);
+    }
+    .stream-tab-btn.active {
+      background: linear-gradient(135deg, rgba(59, 130, 246, 0.32), rgba(30, 58, 95, 0.7));
+      border-color: var(--blue);
+      color: #ffffff;
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.3);
+    }
     .tab-btn.active {
       background: rgba(59, 130, 246, 0.22);
       border-color: var(--blue);
@@ -222,9 +254,9 @@
   </header>
 
   <div class="container">
-    <div class="tabs" style="margin-bottom:14px;">
-      <button id="moduleBtn-ptw" class="tab-btn active" onclick="switchModule('ptw', this)">🛡️ PTW Checksheets</button>
-      <button id="moduleBtn-boq" class="tab-btn" onclick="switchModule('boq', this)">📑 BOQ Checksheets</button>
+    <div class="stream-tabs">
+      <button id="moduleBtn-ptw" class="stream-tab-btn active" onclick="switchModule('ptw', this)">🛡️ PTW</button>
+      <button id="moduleBtn-boq" class="stream-tab-btn" onclick="switchModule('boq', this)">📑 BOQ</button>
     </div>
 
     <div id="module-ptw">
@@ -1039,14 +1071,11 @@
       const pendQe = filtered.filter((r) => r.overallStatus === 'PENDING_QE').length;
       const pendDe = filtered.filter((r) => r.overallStatus === 'PENDING_DE').length;
       const approved = filtered.filter((r) => r.overallStatus === 'FINAL_APPROVED').length;
-      const totalAmt = filtered.reduce((acc, r) => acc + Number(r.totals?.finalApprovedTotal || r.totals?.submittedTotal || 0), 0);
-
       document.getElementById('boqKpiGrid').innerHTML = `
         <div class="kpi kpi-span-3"><div class="num">${tot}</div><div class="lbl">Total BOQs</div></div>
         <div class="kpi kpi-span-3"><div class="num" style="color:#fcd34d;">${pendQe}</div><div class="lbl">Pending QE</div></div>
         <div class="kpi kpi-span-3"><div class="num" style="color:#fdba74;">${pendDe}</div><div class="lbl">Pending DE</div></div>
         <div class="kpi kpi-span-3"><div class="num" style="color:#86efac;">${approved}</div><div class="lbl">Final Approved</div></div>
-        <div class="kpi kpi-perf" style="grid-column:span 12;"><div class="num" style="color:#38bdf8;">UGX ${fmtUgx(totalAmt)}</div><div class="lbl">Total Portfolio BOQ Value</div></div>
       `;
 
       document.getElementById('boqCount').textContent = filtered.length;

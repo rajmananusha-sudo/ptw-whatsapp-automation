@@ -21,16 +21,8 @@ function truncateText(str, maxLen) {
 }
 
 async function rebuildBoqPdfWithApproval(record) {
-  const srcPath =
-    record.originalLocalPath && fs.existsSync(record.originalLocalPath)
-      ? record.originalLocalPath
-      : record.workingPdfPath;
-  if (!srcPath || !fs.existsSync(srcPath)) {
-    throw new Error(`Original BOQ PDF missing for ${record.id}`);
-  }
-
-  const origBytes = fs.readFileSync(srcPath);
-  const pdfDoc = await PDFDocument.load(origBytes);
+  // Generate a clean Final Approved BOQ PDF without the initial unvalidated Grid BOQ line-item pages
+  const pdfDoc = await PDFDocument.create();
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
 

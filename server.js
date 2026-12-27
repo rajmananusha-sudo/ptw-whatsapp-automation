@@ -736,6 +736,13 @@ app.post('/api/boq/:id/reextract', async (req, res) => {
   }
 });
 
+app.delete('/api/boq/:id', async (req, res) => {
+  const deleted = store.deleteBoqRecord(req.params.id);
+  if (!deleted) return res.status(404).json({ ok: false, error: 'BOQ not found' });
+  await boqManager.refreshBoqExcel();
+  res.json({ ok: true, deletedId: req.params.id });
+});
+
 app.get('/api/boq/token/:token', async (req, res) => {
   const resolved = store.resolveBoqToken(req.params.token);
   if (!resolved) return res.status(404).json({ error: 'Invalid or expired BOQ link.' });

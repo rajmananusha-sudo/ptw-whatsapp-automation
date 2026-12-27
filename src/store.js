@@ -271,6 +271,19 @@ class Store {
     return record;
   }
 
+  deleteBoqRecord(boqId) {
+    const rec = (this.state.boqRecords || {})[boqId];
+    if (!rec) return false;
+    delete this.state.boqRecords[boqId];
+    if (this.state.boqTokens) {
+      for (const [tok, info] of Object.entries(this.state.boqTokens)) {
+        if (info && info.boqId === boqId) delete this.state.boqTokens[tok];
+      }
+    }
+    this.save();
+    return true;
+  }
+
   // ---- Foundation Depth Tagging ----
 
   getSiteDepths() {
