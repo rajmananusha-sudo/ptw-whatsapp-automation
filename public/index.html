@@ -474,6 +474,33 @@
     <!-- BOQ MODULE -->
     <div id="module-boq" style="display:none;">
       <div class="common-filter-card">
+        <div class="filter-grp filter-grp-wide">
+          <label>Quick Date</label>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button class="btn btn-sm btn-slate" onclick="setBoqDatePreset('today')">Today</button>
+            <button class="btn btn-sm btn-slate" onclick="setBoqDatePreset('7d')">7D</button>
+            <button class="btn btn-sm btn-slate" onclick="setBoqDatePreset('month')">Month</button>
+            <button class="btn btn-sm btn-slate" onclick="setBoqDatePreset('all')">All</button>
+          </div>
+        </div>
+        <div class="filter-grp">
+          <label>From Date</label>
+          <input type="date" id="boqFromDate" onchange="renderBoqModule()" />
+        </div>
+        <div class="filter-grp">
+          <label>To Date</label>
+          <input type="date" id="boqToDate" onchange="renderBoqModule()" />
+        </div>
+        <div class="filter-grp">
+          <label>BOQ Stage</label>
+          <select id="boqFilterStage" onchange="renderBoqModule()">
+            <option value="">All BOQ Stages</option>
+            <option value="Grid">Grid</option>
+            <option value="Casting">Casting</option>
+            <option value="RFAI">RFAI</option>
+            <option value="FAT">FAT</option>
+          </select>
+        </div>
         <div class="filter-grp">
           <label>Build Partner</label>
           <select id="boqFilterPartner" onchange="renderBoqModule()">
@@ -493,6 +520,7 @@
           <label>Search Site / BOQ Ref</label>
           <input type="text" id="boqSearch" placeholder="e.g. UG-1000209 or Ref..." oninput="renderBoqModule()" />
         </div>
+        <button class="btn btn-sm btn-slate" onclick="resetBoqFilters()">Reset</button>
         <button class="btn btn-sm btn-slate" onclick="loadBoqAdmin()">🔄 Refresh BOQ</button>
       </div>
 
@@ -523,7 +551,7 @@
     </div>
   </div>
 
-  <script src="/static/ptw-common.js?v=20261226-1"></script>
+  <script src="/static/ptw-common.js?v=20261227-1"></script>
   <script>
     let currentStatus = null;
     let allWorkflows = [];
@@ -1050,21 +1078,30 @@
       return Math.round(Number(n || 0)).toLocaleString('en-US');
     }
 
+    function setBoqDatePreset(preset) {
+      PTWCommon.applyDatePreset(preset, document.getElementById('boqFromDate'), document.getElementById('boqToDate'));
+      renderBoqModule();
+    }
+
+    function resetBoqFilters() {
+      document.getElementById('boqFromDate').value = '';
+      document.getElementById('boqToDate').value = '';
+      document.getElementById('boqFilterStage').value = '';
+      document.getElementById('boqFilterPartner').value = '';
+      document.getElementById('boqFilterStatus').value = '';
+      document.getElementById('boqSearch').value = '';
+      renderBoqModule();
+    }
+
     function renderBoqModule() {
       PTWCommon.syncPartnerOptions(document.getElementById('boqFilterPartner'), allBoqRecords);
-      const partnerF = document.getElementById('boqFilterPartner').value;
-      const statusF = document.getElementById('boqFilterStatus').value;
-      const q = (document.getElementById('boqSearch').value || '').trim().toLowerCase();
-
-      const filtered = (allBoqRecords || []).filter((r) => {
-        const p = PTWCommon.extractBuildPartner(r);
-        if (partnerF && p !== partnerF) return false;
-        if (statusF && r.overallStatus !== statusF) return false;
-        if (q) {
-          const hay = `${r.boqRefNumber || ''} ${r.siteId || ''} ${r.siteName || ''} ${p} ${r.fileName || ''}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
+      const filtered = PTWCommon.filterBoqRecords(allBoqRecords, {
+        fromDate: document.getElementById('boqFromDate').value,
+        toDate: document.getElementById('boqToDate').value,
+        boqStage: document.getElementById('boqFilterStage').value,
+        buildPartner: document.getElementById('boqFilterPartner').value,
+        status: document.getElementById('boqFilterStatus').value,
+        search: document.getElementById('boqSearch').value
       });
 
       const tot = filtered.length;
@@ -1098,7 +1135,7 @@
               <span style="color:var(--muted);font-size:11px;">${fmtTime(r.createdAt)}</span>
             </td>
             <td>
-              <span class="pill pill-locked">${p || '-'}</span><br/>
+              <span class="pill pill-info">${PTWCommon.extractBoqStage(r)}</span> <span class="pill pill-locked">${p || '-'}</span><br/>
               <span style="font-size:11px;color:var(--muted);">Grid: ${r.gridPartner || '-'}</span><br/>
               <span style="font-size:11px;color:#cbd5e1;">BP Rep: ${r.bpRepPhone || '-'}</span>
             </td>

@@ -303,11 +303,40 @@
     };
   }
 
+  function extractBoqStage(r) {
+    if (r?.boqStage) return r.boqStage;
+    const s = `${r?.boqType || ''} ${r?.boqRefNumber || ''} ${r?.fileName || ''}`.toLowerCase();
+    if (/\bcasting\b/.test(s)) return 'Casting';
+    if (/\brfai\b/.test(s)) return 'RFAI';
+    if (/\bfat\b/.test(s)) return 'FAT';
+    return 'Grid';
+  }
+
+  function filterBoqRecords(records, { fromDate, toDate, boqStage, buildPartner, status, search } = {}) {
+    const q = String(search || '').trim().toLowerCase();
+    return (records || []).filter((r) => {
+      const recDay = toLocalYmd(r.createdAt);
+      if (fromDate && recDay < fromDate) return false;
+      if (toDate && recDay > toDate) return false;
+      if (boqStage && extractBoqStage(r) !== boqStage) return false;
+      const p = extractBuildPartner(r);
+      if (buildPartner && p !== buildPartner) return false;
+      if (status && r.overallStatus !== status) return false;
+      if (q) {
+        const hay = `${r.boqRefNumber || ''} ${r.siteId || ''} ${r.siteName || ''} ${p} ${r.fileName || ''} ${extractBoqStage(r)}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
   global.PTWCommon = {
     fmtTime,
     toLocalYmd,
     applyDatePreset,
     extractBuildPartner,
+    extractBoqStage,
+    filterBoqRecords,
     syncPartnerOptions,
     isAuthorisedStatus,
     isRejectedOrHold,

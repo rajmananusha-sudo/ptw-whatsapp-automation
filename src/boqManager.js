@@ -7,6 +7,7 @@ const {
   BOQ_EMAIL_RECIPIENTS,
   APPROVED_BOQ_FOLDER_NAME,
   BOQ_EXCEL_FILENAME,
+  extractBoqStage,
   classifyBoqFile,
   normalizeUgandaPhone,
   recalculateBoqTotals
@@ -125,6 +126,7 @@ class BoqManager {
       const record = {
         id: boqId,
         boqType,
+        boqStage: extractBoqStage(`${boqType} ${meta.fileName}`),
         boqRefNumber: extracted.boqRefNumber,
         country: meta.country || 'Uganda',
         siteId: extracted.siteId || meta.siteId,

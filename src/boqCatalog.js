@@ -41,13 +41,22 @@ function normalizeUgandaPhone(raw) {
   return '';
 }
 
+function extractBoqStage(source = '') {
+  const s = String(source || '').toLowerCase();
+  if (/\bcasting\b/.test(s)) return 'Casting';
+  if (/\brfai\b/.test(s)) return 'RFAI';
+  if (/\bfat\b/.test(s)) return 'FAT';
+  return 'Grid';
+}
+
 function classifyBoqFile(filePath) {
   const base = path.basename(filePath || '').toLowerCase();
   if (!base.endsWith('.pdf')) return null;
   if (base.startsWith('~$') || base.includes('.tmp')) return null;
   if (!base.startsWith('ug-')) return null;
   if (base.includes('grid boq') || /\bboq\b/.test(base)) {
-    return 'Grid BOQ';
+    const stage = extractBoqStage(base);
+    return `${stage} BOQ`;
   }
   return null;
 }
@@ -150,6 +159,7 @@ module.exports = {
   APPROVED_BOQ_FOLDER_NAME,
   BOQ_EXCEL_FILENAME,
   normalizeUgandaPhone,
+  extractBoqStage,
   classifyBoqFile,
   createInitialBoqItems,
   recalculateBoqTotals

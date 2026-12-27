@@ -335,6 +335,33 @@
     <!-- READ-ONLY BOQ MODULE FOR FIELD VIEW -->
     <div id="field-module-boq" style="display:none;">
       <div class="common-filter-card">
+        <div class="filter-grp filter-grp-wide">
+          <label>Quick Date</label>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button class="btn btn-sm btn-slate" onclick="setFieldBoqDatePreset('today')">Today</button>
+            <button class="btn btn-sm btn-slate" onclick="setFieldBoqDatePreset('7d')">7D</button>
+            <button class="btn btn-sm btn-slate" onclick="setFieldBoqDatePreset('month')">Month</button>
+            <button class="btn btn-sm btn-slate" onclick="setFieldBoqDatePreset('all')">All</button>
+          </div>
+        </div>
+        <div class="filter-grp">
+          <label>From Date</label>
+          <input type="date" id="fieldBoqFromDate" onchange="renderFieldBoq()" />
+        </div>
+        <div class="filter-grp">
+          <label>To Date</label>
+          <input type="date" id="fieldBoqToDate" onchange="renderFieldBoq()" />
+        </div>
+        <div class="filter-grp">
+          <label>BOQ Stage</label>
+          <select id="fieldBoqStage" onchange="renderFieldBoq()">
+            <option value="">All BOQ Stages</option>
+            <option value="Grid">Grid</option>
+            <option value="Casting">Casting</option>
+            <option value="RFAI">RFAI</option>
+            <option value="FAT">FAT</option>
+          </select>
+        </div>
         <div class="filter-grp">
           <label>Build Partner</label>
           <select id="fieldBoqPartner" onchange="renderFieldBoq()">
@@ -354,6 +381,7 @@
           <label>Search Site / BOQ Ref</label>
           <input type="text" id="fieldBoqSearch" placeholder="e.g. UG-1000209..." oninput="renderFieldBoq()" />
         </div>
+        <button class="btn btn-sm btn-slate" onclick="resetFieldBoqFilters()">Reset</button>
         <button class="btn btn-sm btn-slate" onclick="loadFieldBoq()">🔄 Refresh</button>
       </div>
 
@@ -385,7 +413,7 @@
 
   </div>
 
-  <script src="/static/ptw-common.js?v=20261226-1"></script>
+  <script src="/static/ptw-common.js?v=20261227-1"></script>
   <script>
     let allRecords = [];
     let siteDepths = {};
@@ -619,21 +647,30 @@
       return Math.round(Number(n || 0)).toLocaleString('en-US');
     }
 
+    function setFieldBoqDatePreset(preset) {
+      PTWCommon.applyDatePreset(preset, document.getElementById('fieldBoqFromDate'), document.getElementById('fieldBoqToDate'));
+      renderFieldBoq();
+    }
+
+    function resetFieldBoqFilters() {
+      document.getElementById('fieldBoqFromDate').value = '';
+      document.getElementById('fieldBoqToDate').value = '';
+      document.getElementById('fieldBoqStage').value = '';
+      document.getElementById('fieldBoqPartner').value = '';
+      document.getElementById('fieldBoqStatus').value = '';
+      document.getElementById('fieldBoqSearch').value = '';
+      renderFieldBoq();
+    }
+
     function renderFieldBoq() {
       PTWCommon.syncPartnerOptions(document.getElementById('fieldBoqPartner'), allFieldBoq);
-      const pf = document.getElementById('fieldBoqPartner').value;
-      const sf = document.getElementById('fieldBoqStatus').value;
-      const q = (document.getElementById('fieldBoqSearch').value || '').trim().toLowerCase();
-
-      const filtered = (allFieldBoq || []).filter((r) => {
-        const p = PTWCommon.extractBuildPartner(r);
-        if (pf && p !== pf) return false;
-        if (sf && r.overallStatus !== sf) return false;
-        if (q) {
-          const hay = `${r.boqRefNumber || ''} ${r.siteId || ''} ${r.siteName || ''} ${p}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
+      const filtered = PTWCommon.filterBoqRecords(allFieldBoq, {
+        fromDate: document.getElementById('fieldBoqFromDate').value,
+        toDate: document.getElementById('fieldBoqToDate').value,
+        boqStage: document.getElementById('fieldBoqStage').value,
+        buildPartner: document.getElementById('fieldBoqPartner').value,
+        status: document.getElementById('fieldBoqStatus').value,
+        search: document.getElementById('fieldBoqSearch').value
       });
 
       const tot = filtered.length;
@@ -663,7 +700,7 @@
               <strong class="mono" style="color:#93c5fd;">${r.boqRefNumber || r.id}</strong><br/>
               <strong>${r.siteId}</strong> — ${r.siteName}
             </td>
-            <td><span class="pill pill-locked">${p || '-'}</span></td>
+            <td><span class="pill pill-info">${PTWCommon.extractBoqStage(r)}</span> <span class="pill pill-locked">${p || '-'}</span></td>
             <td><span class="pill ${isFinal ? 'pill-ok' : 'pill-warn'}">${r.overallStatus}</span></td>
             <td><span class="pill ${r.stage1?.status === 'COMPLETED' ? 'pill-ok' : 'pill-warn'}">${r.stage1?.decision || 'PENDING'}</span><br/><span style="font-size:11px;">${r.qeName || '-'}</span></td>
             <td><span class="pill ${r.stage2?.status === 'COMPLETED' ? 'pill-ok' : 'pill-info'}">${r.stage2?.decision || 'PENDING'}</span><br/><span style="font-size:11px;">${r.deName || '-'}</span></td>
