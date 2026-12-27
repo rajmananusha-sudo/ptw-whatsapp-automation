@@ -10,6 +10,8 @@ const { Store, DATA_DIR, UPLOADS_DIR } = require('./src/store');
 const { TunnelService } = require('./src/tunnelService');
 const { WhatsAppService } = require('./src/whatsappService');
 const { WorkflowManager } = require('./src/workflowManager');
+const { BoqManager } = require('./src/boqManager');
+const { classifyBoqFile, BOQ_EXCEL_FILENAME } = require('./src/boqCatalog');
 const { getCloudSyncUrl, getCloudSyncSecret } = require('./src/cloudDriveSync');
 
 const PORT = Number(process.env.PORT || 4290);
@@ -43,6 +45,13 @@ const workflow = new WorkflowManager({
   tunnel,
   watchDir: DRIVE_WATCH_DIR,
   excelFileName: EXCEL_REPORT_FILENAME
+});
+const boqManager = new BoqManager({
+  store,
+  whatsapp,
+  tunnel,
+  watchDir: DRIVE_WATCH_DIR,
+  excelFileName: BOQ_EXCEL_FILENAME
 });
 
 // Serve static assets: never stale-cache JS/CSS/HTML so APK WebViews always get updates
@@ -81,6 +90,11 @@ app.get('/', (req, res) => {
 // Mobile Stage Review & Capture Portal
 app.get('/ptw/:token', (req, res) => {
   sendNoCacheHtml(res, path.join(__dirname, 'public', 'ptw.html'));
+});
+
+// Mobile BOQ Validation & Approval Portal
+app.get('/boq/:token', (req, res) => {
+  sendNoCacheHtml(res, path.join(__dirname, 'public', 'boq.html'));
 });
 
 // Read-Only Field Team Monitor & Download Portal
@@ -464,6 +478,18 @@ app.post('/api/cloud/drive-intake', async (req, res) => {
     }
 
     const pdfBuffer = Buffer.from(pdfBase64, 'base64');
+    if (classifyBoqFile(fileName)) {
+      const boqResult = await boqManager.handleCloudBoqIntake({
+        driveFileId,
+        fileName,
+        country,
+        siteId,
+        siteName,
+        pdfBuffer
+      });
+      return res.json({ ok: true, kind: 'BOQ', ...boqResult });
+    }
+
     const result = await workflow.handleCloudIntake({
       driveFileId,
       fileName,
@@ -474,6 +500,7 @@ app.post('/api/cloud/drive-intake', async (req, res) => {
     });
     res.json({
       ok: true,
+      kind: 'PTW',
       ...result,
       record: result.record ? decorateRecord(result.record) : undefined
     });
@@ -598,6 +625,163 @@ app.get('/api/media/:ptwId/:stageDir/:filename', async (req, res) => {
   if (!fs.existsSync(target)) return res.status(404).send('Image not found');
   res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
   res.sendFile(target);
+});
+
+// ========================
+// BOQ CHECKSHEET APIs
+// ========================
+function summarizeBoqRecord(r, includeUrls = true) {
+  return {
+    id: r.id,
+    boqType: r.boqType,
+    boqRefNumber: r.boqRefNumber,
+    country: r.country,
+    siteId: r.siteId,
+    siteName: r.siteName,
+    buildPartner: r.buildPartner,
+    gridPartner: r.gridPartner,
+    fillingDate: r.fillingDate,
+    qeName: r.qeName,
+    qePhone: r.qePhone,
+    deName: r.deName,
+    dePhone: r.dePhone,
+    bpRepName: r.bpRepName,
+    bpRepPhone: r.bpRepPhone,
+    fileName: r.fileName,
+    overallStatus: r.overallStatus,
+    totals: r.totals || {},
+    emailStatus: r.emailStatus || null,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    stage1Url: includeUrls && r.stage1?.token ? boqManager.buildBoqUrl(r.stage1.token) : null,
+    stage2Url: includeUrls && r.stage2?.token ? boqManager.buildBoqUrl(r.stage2.token) : null,
+    stage3Url: includeUrls && r.stage3?.token ? boqManager.buildBoqUrl(r.stage3.token) : null,
+    stage1: {
+      status: r.stage1?.status,
+      decision: r.stage1?.decision,
+      actorName: r.stage1?.actorName,
+      timestamp: r.stage1?.timestamp,
+      remarks: r.stage1?.remarks
+    },
+    stage2: {
+      status: r.stage2?.status,
+      decision: r.stage2?.decision,
+      actorName: r.stage2?.actorName,
+      timestamp: r.stage2?.timestamp,
+      remarks: r.stage2?.remarks
+    }
+  };
+}
+
+app.get('/api/boq', (req, res) => {
+  res.json(store.getAllBoqRecords().map((r) => summarizeBoqRecord(r, true)));
+});
+
+app.get('/api/field/boq', (req, res) => {
+  res.json(store.getAllBoqRecords().map((r) => summarizeBoqRecord(r, false)));
+});
+
+app.get('/api/boq/excel/download', async (req, res) => {
+  await boqManager.refreshBoqExcel();
+  const localExcel = path.join(DATA_DIR, BOQ_EXCEL_FILENAME);
+  if (!fs.existsSync(localExcel)) return res.status(404).send('BOQ Excel report not generated yet');
+  res.download(localExcel, BOQ_EXCEL_FILENAME);
+});
+
+app.get('/api/boq/:id/pdf', async (req, res) => {
+  const rec = store.getBoqRecord(req.params.id);
+  if (!rec) return res.status(404).send('BOQ not found');
+  await boqManager.ensureLocalAssets(rec);
+  const filePath = fs.existsSync(rec.workingPdfPath) ? rec.workingPdfPath : rec.originalLocalPath;
+  if (!filePath || !fs.existsSync(filePath)) return res.status(404).send('BOQ PDF missing');
+  res.setHeader('Content-Type', 'application/pdf');
+  const disp = req.query.download === '1' ? 'attachment' : 'inline';
+  res.setHeader('Content-Disposition', `${disp}; filename="${encodeURIComponent(rec.fileName)}"`);
+  fs.createReadStream(filePath).pipe(res);
+});
+
+app.get('/api/field/boq/:id/pdf', async (req, res) => {
+  const rec = store.getBoqRecord(req.params.id);
+  if (!rec) return res.status(404).send('BOQ not found');
+  if (rec.overallStatus !== 'FINAL_APPROVED') {
+    return res.status(403).send('Field users can only download Final Approved BOQ Checksheets.');
+  }
+  await boqManager.ensureLocalAssets(rec);
+  const filePath = fs.existsSync(rec.workingPdfPath) ? rec.workingPdfPath : rec.originalLocalPath;
+  if (!filePath || !fs.existsSync(filePath)) return res.status(404).send('BOQ PDF missing');
+  res.setHeader('Content-Type', 'application/pdf');
+  const disp = req.query.download === '1' ? 'attachment' : 'inline';
+  res.setHeader('Content-Disposition', `${disp}; filename="${encodeURIComponent('Approved_' + rec.fileName)}"`);
+  fs.createReadStream(filePath).pipe(res);
+});
+
+app.post('/api/boq/:id/resend', async (req, res) => {
+  const rec = store.getBoqRecord(req.params.id);
+  if (!rec) return res.status(404).json({ ok: false, error: 'BOQ not found' });
+  let stage = 0;
+  if (rec.overallStatus === 'PENDING_QE') stage = 1;
+  else if (rec.overallStatus === 'PENDING_DE') stage = 2;
+  else if (rec.overallStatus === 'FINAL_APPROVED') stage = 3;
+  if (!stage) return res.status(400).json({ ok: false, error: 'No active stage to resend' });
+  const result = await boqManager.dispatchBoqStageNotification(rec, stage);
+  res.json({ ok: true, stage, result });
+});
+
+app.get('/api/boq/token/:token', async (req, res) => {
+  const resolved = store.resolveBoqToken(req.params.token);
+  if (!resolved) return res.status(404).json({ error: 'Invalid or expired BOQ link.' });
+  const { stage, record } = resolved;
+  const isStageActive =
+    (stage === 1 && record.overallStatus === 'PENDING_QE') ||
+    (stage === 2 && record.overallStatus === 'PENDING_DE');
+  res.json({
+    stage,
+    isStageActive,
+    record: {
+      id: record.id,
+      boqRefNumber: record.boqRefNumber,
+      siteId: record.siteId,
+      siteName: record.siteName,
+      country: record.country,
+      buildPartner: record.buildPartner,
+      gridPartner: record.gridPartner,
+      qeName: record.qeName,
+      qePhone: record.qePhone,
+      deName: record.deName,
+      dePhone: record.dePhone,
+      bpRepName: record.bpRepName,
+      bpRepPhone: record.bpRepPhone,
+      fileName: record.fileName,
+      overallStatus: record.overallStatus,
+      totals: record.totals,
+      items: record.items,
+      stage1: record.stage1,
+      stage2: record.stage2,
+      createdAt: record.createdAt
+    }
+  });
+});
+
+app.get('/api/boq/token/:token/pdf', async (req, res) => {
+  const resolved = store.resolveBoqToken(req.params.token);
+  if (!resolved) return res.status(404).send('Invalid BOQ link');
+  const rec = resolved.record;
+  await boqManager.ensureLocalAssets(rec);
+  const filePath = fs.existsSync(rec.workingPdfPath) ? rec.workingPdfPath : rec.originalLocalPath;
+  if (!filePath || !fs.existsSync(filePath)) return res.status(404).send('BOQ PDF missing');
+  res.setHeader('Content-Type', 'application/pdf');
+  const disp = req.query.download === '1' ? 'attachment' : 'inline';
+  res.setHeader('Content-Disposition', `${disp}; filename="${encodeURIComponent(rec.fileName)}"`);
+  fs.createReadStream(filePath).pipe(res);
+});
+
+app.post('/api/boq/token/:token/submit', async (req, res) => {
+  try {
+    const updated = await boqManager.submitBoqStage(req.params.token, req.body || {});
+    res.json({ ok: true, record: summarizeBoqRecord(updated, true) });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
 });
 
 // ========================

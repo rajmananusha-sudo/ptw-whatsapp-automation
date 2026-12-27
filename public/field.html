@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Indus Africa PTW — Field Monitor</title>
+  <title>IMAPP Africa (PTW+BOQ) — Field Monitor</title>
   <link rel="icon" type="image/png" href="/static/indus-africa-logo.png" />
   <style>
     :root {
@@ -172,12 +172,18 @@
 <body>
   <header>
     <div style="display:flex;align-items:center;gap:11px;">
-      <img src="/static/indus-africa-logo.png" alt="Indus Africa PTW" style="width:38px;height:38px;border-radius:9px;border:1px solid #334155;" />
-      <h1>Indus Africa PTW — Field Monitor</h1>
+      <img src="/static/indus-africa-logo.png" alt="IMAPP Africa (PTW+BOQ)" style="width:38px;height:38px;border-radius:9px;border:1px solid #334155;" />
+      <h1>IMAPP Africa (PTW+BOQ) — Field</h1>
     </div>
   </header>
 
   <div class="container">
+    <div class="tabs" style="margin-bottom:12px;">
+      <button id="fieldModBtn-ptw" class="tab-btn active" onclick="switchFieldModule('ptw', this)">🛡️ PTW Checksheets</button>
+      <button id="fieldModBtn-boq" class="tab-btn" onclick="switchFieldModule('boq', this)">📑 BOQ Checksheets</button>
+    </div>
+
+    <div id="field-module-ptw">
     <!-- Common Filter Bar (drives both KPI Dashboard and PTW Tracking Table) -->
     <div class="common-filter-card">
       <div class="filter-grp filter-grp-wide">
@@ -290,6 +296,58 @@
           </thead>
           <tbody id="fieldSiteComplianceTbody"></tbody>
         </table>
+      </div>
+    </div>
+    </div> <!-- /#field-module-ptw -->
+
+    <!-- READ-ONLY BOQ MODULE FOR FIELD VIEW -->
+    <div id="field-module-boq" style="display:none;">
+      <div class="common-filter-card">
+        <div class="filter-grp">
+          <label>Build Partner</label>
+          <select id="fieldBoqPartner" onchange="renderFieldBoq()">
+            <option value="">All Build Partners</option>
+          </select>
+        </div>
+        <div class="filter-grp">
+          <label>Status</label>
+          <select id="fieldBoqStatus" onchange="renderFieldBoq()">
+            <option value="">All Statuses</option>
+            <option value="PENDING_QE">Pending QE</option>
+            <option value="PENDING_DE">Pending DE</option>
+            <option value="FINAL_APPROVED">Final Approved</option>
+          </select>
+        </div>
+        <div class="filter-grp" style="flex:1;min-width:180px;">
+          <label>Search Site / BOQ Ref</label>
+          <input type="text" id="fieldBoqSearch" placeholder="e.g. UG-1000209..." oninput="renderFieldBoq()" />
+        </div>
+        <button class="btn btn-sm btn-slate" onclick="loadFieldBoq()">🔄 Refresh</button>
+      </div>
+
+      <div class="kpi-grid" id="fieldBoqKpiGrid"></div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:15px;">BOQ Checksheets — Read-Only (<span id="fieldBoqCount">0</span>)</strong>
+          <span style="font-size:11.5px;color:var(--muted);">Only Final Approved BOQ Checksheets can be downloaded</span>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>BOQ Ref / Site</th>
+                <th>Partner</th>
+                <th>Status</th>
+                <th>QE Validation</th>
+                <th>DE Final Approval</th>
+                <th>Final Approved Amount (UGX)</th>
+                <th>Download Approved BOQ</th>
+              </tr>
+            </thead>
+            <tbody id="fieldBoqTbody"></tbody>
+          </table>
+        </div>
       </div>
     </div>
 
@@ -508,7 +566,88 @@
     }
 
     loadFieldPtws();
-    setInterval(loadFieldPtws, 15000);
+    let allFieldBoq = [];
+    function switchFieldModule(mod) {
+      document.getElementById('fieldModBtn-ptw').classList.toggle('active', mod === 'ptw');
+      document.getElementById('fieldModBtn-boq').classList.toggle('active', mod === 'boq');
+      document.getElementById('field-module-ptw').style.display = mod === 'ptw' ? 'block' : 'none';
+      document.getElementById('field-module-boq').style.display = mod === 'boq' ? 'block' : 'none';
+      if (mod === 'boq') loadFieldBoq();
+    }
+
+    async function loadFieldBoq() {
+      try {
+        const res = await fetch('/api/field/boq');
+        allFieldBoq = await res.json();
+        renderFieldBoq();
+      } catch {}
+    }
+
+    function fmtUgx(n) {
+      return Math.round(Number(n || 0)).toLocaleString('en-US');
+    }
+
+    function renderFieldBoq() {
+      PTWCommon.syncPartnerOptions(document.getElementById('fieldBoqPartner'), allFieldBoq);
+      const pf = document.getElementById('fieldBoqPartner').value;
+      const sf = document.getElementById('fieldBoqStatus').value;
+      const q = (document.getElementById('fieldBoqSearch').value || '').trim().toLowerCase();
+
+      const filtered = (allFieldBoq || []).filter((r) => {
+        const p = PTWCommon.extractBuildPartner(r);
+        if (pf && p !== pf) return false;
+        if (sf && r.overallStatus !== sf) return false;
+        if (q) {
+          const hay = `${r.boqRefNumber || ''} ${r.siteId || ''} ${r.siteName || ''} ${p}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const tot = filtered.length;
+      const pendQe = filtered.filter((r) => r.overallStatus === 'PENDING_QE').length;
+      const pendDe = filtered.filter((r) => r.overallStatus === 'PENDING_DE').length;
+      const approved = filtered.filter((r) => r.overallStatus === 'FINAL_APPROVED').length;
+      document.getElementById('fieldBoqKpiGrid').innerHTML = `
+        <div class="kpi kpi-span-3"><div class="num">${tot}</div><div class="lbl">Total BOQs</div></div>
+        <div class="kpi kpi-span-3"><div class="num" style="color:#fcd34d;">${pendQe}</div><div class="lbl">Pending QE</div></div>
+        <div class="kpi kpi-span-3"><div class="num" style="color:#fdba74;">${pendDe}</div><div class="lbl">Pending DE</div></div>
+        <div class="kpi kpi-span-3"><div class="num" style="color:#86efac;">${approved}</div><div class="lbl">Final Approved</div></div>
+      `;
+
+      document.getElementById('fieldBoqCount').textContent = filtered.length;
+      const tbody = document.getElementById('fieldBoqTbody');
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px;">No BOQ Checksheets available.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((r) => {
+        const p = PTWCommon.extractBuildPartner(r);
+        const isFinal = r.overallStatus === 'FINAL_APPROVED';
+        return `
+          <tr>
+            <td>
+              <strong class="mono" style="color:#93c5fd;">${r.boqRefNumber || r.id}</strong><br/>
+              <strong>${r.siteId}</strong> — ${r.siteName}
+            </td>
+            <td><span class="pill pill-locked">${p || '-'}</span></td>
+            <td><span class="pill ${isFinal ? 'pill-ok' : 'pill-warn'}">${r.overallStatus}</span></td>
+            <td><span class="pill ${r.stage1?.status === 'COMPLETED' ? 'pill-ok' : 'pill-warn'}">${r.stage1?.decision || 'PENDING'}</span><br/><span style="font-size:11px;">${r.qeName || '-'}</span></td>
+            <td><span class="pill ${r.stage2?.status === 'COMPLETED' ? 'pill-ok' : 'pill-info'}">${r.stage2?.decision || 'PENDING'}</span><br/><span style="font-size:11px;">${r.deName || '-'}</span></td>
+            <td><strong style="color:${isFinal ? '#86efac' : '#cbd5e1'};">UGX ${fmtUgx(r.totals?.finalApprovedTotal || r.totals?.submittedTotal)}</strong></td>
+            <td>
+              ${isFinal
+                ? `<a class="btn btn-sm btn-green" href="/api/field/boq/${r.id}/pdf?download=1">📥 Download Approved BOQ</a>`
+                : `<span class="pill pill-locked">Pending DE Approval</span>`}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    loadFieldBoq();
+    setInterval(() => { loadFieldPtws(); loadFieldBoq(); }, 15000);
   </script>
 </body>
 </html>

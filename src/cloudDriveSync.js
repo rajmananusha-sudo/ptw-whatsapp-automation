@@ -96,6 +96,30 @@ async function loadCloudAssetToFile(assetKey, destPath) {
   return false;
 }
 
+async function pushCloudApprovedBoqAndEmail({
+  fileName,
+  siteId,
+  siteName,
+  boqRefNumber,
+  buildPartner,
+  finalApprovedTotal,
+  recipients,
+  pdfBytes
+}) {
+  if (!getCloudSyncUrl() || !pdfBytes) return { skipped: true };
+  return postToAppsScript({
+    action: 'save_approved_boq_and_email',
+    fileName,
+    siteId,
+    siteName,
+    boqRefNumber,
+    buildPartner,
+    finalApprovedTotal,
+    recipients,
+    base64: Buffer.from(pdfBytes).toString('base64')
+  });
+}
+
 module.exports = {
   getCloudSyncUrl,
   getCloudSyncSecret,
@@ -104,5 +128,6 @@ module.exports = {
   saveCloudState,
   loadCloudState,
   saveCloudAsset,
-  loadCloudAssetToFile
+  loadCloudAssetToFile,
+  pushCloudApprovedBoqAndEmail
 };

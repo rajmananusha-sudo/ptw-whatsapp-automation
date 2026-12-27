@@ -25,6 +25,8 @@ function defaultState() {
     knownFiles: {}, // normalizedDrivePath -> { hash, size, lastSeenAt, status: 'baselined' | 'tracked' }
     records: {},    // ptwId -> PTW workflow record
     tokens: {},     // stageToken -> { ptwId, stage: 1|2|3, createdAt }
+    boqRecords: {}, // boqId -> BOQ workflow record
+    boqTokens: {},  // boqToken -> { boqId, stage: 1|2|3, createdAt }
     logs: [],       // recent activity logs
     siteDepths: {}  // siteId -> { foundationDepthM: number | null, taggedBy: string, taggedAt: string }
   };
@@ -101,6 +103,8 @@ class Store {
           knownFiles: parsed.knownFiles || {},
           records: parsed.records || {},
           tokens: parsed.tokens || {},
+          boqRecords: parsed.boqRecords || {},
+          boqTokens: parsed.boqTokens || {},
           logs: Array.isArray(parsed.logs) ? parsed.logs : [],
           siteDepths: parsed.siteDepths || {}
         };
@@ -223,6 +227,46 @@ class Store {
   saveRecord(record) {
     record.updatedAt = new Date().toISOString();
     this.state.records[record.id] = record;
+    this.save();
+    return record;
+  }
+
+  // ---- BOQ Checksheet Store Methods ----
+
+  createBoqToken(boqId, stage) {
+    const token = crypto.randomBytes(12).toString('hex');
+    if (!this.state.boqTokens) this.state.boqTokens = {};
+    this.state.boqTokens[token] = {
+      boqId,
+      stage,
+      createdAt: new Date().toISOString()
+    };
+    this.save();
+    return token;
+  }
+
+  resolveBoqToken(token) {
+    const info = (this.state.boqTokens || {})[token];
+    if (!info) return null;
+    const record = (this.state.boqRecords || {})[info.boqId];
+    if (!record) return null;
+    return { token, stage: info.stage, record };
+  }
+
+  getAllBoqRecords() {
+    return Object.values(this.state.boqRecords || {}).sort(
+      (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
+    );
+  }
+
+  getBoqRecord(boqId) {
+    return (this.state.boqRecords || {})[boqId] || null;
+  }
+
+  saveBoqRecord(record) {
+    record.updatedAt = new Date().toISOString();
+    if (!this.state.boqRecords) this.state.boqRecords = {};
+    this.state.boqRecords[record.id] = record;
     this.save();
     return record;
   }

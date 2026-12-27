@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IMAPP Africa (PTW+BOQ) — BOQ Validation</title>
+  <link rel="icon" type="image/png" href="/static/indus-africa-logo.png" />
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #121c2f;
+      --card2: #18253d;
+      --border: #253656;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --blue: #3b82f6;
+      --green: #16a34a;
+      --amber: #d97706;
+      --red: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      background: linear-gradient(135deg, #0f172a, #1e3a5f);
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    header h1 { margin: 0; font-size: 17px; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 14px 12px 48px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .summary-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .sum-box {
+      background: var(--card2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .sum-box .lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 700; }
+    .sum-box .val { font-size: 17px; font-weight: 800; margin-top: 4px; color: #f8fafc; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+    th { color: var(--muted); font-size: 10.5px; text-transform: uppercase; }
+    input, textarea {
+      background: var(--card2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-size: 12.5px;
+      width: 100%;
+    }
+    .qty-input { width: 76px; text-align: right; font-weight: 700; }
+    .remark-required { border-color: #f59e0b !important; box-shadow: 0 0 0 2px rgba(245,158,11,0.25); }
+    .btn {
+      border: none;
+      border-radius: 9px;
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #fff;
+      background: var(--blue);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-green { background: var(--green); }
+    .btn-slate { background: #334155; }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .pill-ok { background: rgba(22,163,74,.2); color: #86efac; }
+    .pill-warn { background: rgba(217,119,6,.2); color: #fcd34d; }
+    .pill-info { background: rgba(59,130,246,.2); color: #93c5fd; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; }
+    .labour-row { background: rgba(59, 130, 246, 0.12); }
+    .inc-row { background: rgba(217, 119, 6, 0.1); }
+  </style>
+</head>
+<body>
+  <header>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <img src="/static/indus-africa-logo.png" alt="IMAPP Africa" style="width:36px;height:36px;border-radius:9px;" />
+      <div>
+        <h1>IMAPP Africa (PTW+BOQ) — Grid BOQ</h1>
+        <div id="hdrSub" style="font-size:12px;color:#93c5fd;">Loading BOQ...</div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a id="btnViewPdf" class="btn btn-slate" href="#" target="_blank">👁️ View PDF</a>
+      <a id="btnDlPdf" class="btn btn-green" href="#" style="display:none;">📥 Download Approved BOQ</a>
+    </div>
+  </header>
+
+  <div class="container">
+    <div id="metaCard" class="card">Loading site details...</div>
+    <div id="summaryStrip" class="summary-strip"></div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <strong style="font-size:14.5px;">Grid BOQ Line Items &amp; Auto 18% Labour</strong>
+        <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;cursor:pointer;">
+          <input type="checkbox" id="chkShowAll" style="width:auto;" onchange="renderItemsTable()" />
+          Show all 59 catalog items
+        </label>
+      </div>
+      <div style="font-size:11.5px;color:#fcd34d;margin-bottom:10px;">
+        Note: Installation Labour (18% of S.No 4–57) is auto-calculated &amp; locked. Any quantity increase requires a mandatory remark.
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Item Description</th>
+              <th>UOM</th>
+              <th style="text-align:right;">Rate (UGX)</th>
+              <th style="text-align:right;">Sub Qty</th>
+              <th style="text-align:right;">QE Qty</th>
+              <th style="text-align:right;">DE Qty</th>
+              <th style="text-align:right;">Amount (UGX)</th>
+              <th>Remark (Mandatory if increased)</th>
+            </tr>
+          </thead>
+          <tbody id="itemsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="actionCard" class="card" style="display:none;">
+      <h3 id="actionTitle" style="margin:0 0 10px;font-size:15px;"></h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:10px;">
+        <div>
+          <label style="font-size:11px;color:var(--muted);font-weight:700;">Your Name</label>
+          <input id="actorName" type="text" placeholder="Enter your name" />
+        </div>
+        <div>
+          <label style="font-size:11px;color:var(--muted);font-weight:700;">Uganda Mobile (+256...)</label>
+          <input id="actorPhone" type="text" placeholder="+256..." />
+        </div>
+      </div>
+      <div style="margin-bottom:12px;">
+        <label style="font-size:11px;color:var(--muted);font-weight:700;">Overall Validation Remarks</label>
+        <textarea id="overallRemarks" rows="2" placeholder="Optional overall remarks..."></textarea>
+      </div>
+      <button id="submitBtn" class="btn btn-green" onclick="submitBoq()">✅ Submit Validation</button>
+      <div id="submitMsg" style="margin-top:10px;font-size:12.5px;"></div>
+    </div>
+  </div>
+
+  <script>
+    const token = location.pathname.split('/').pop();
+    let portalData = null;
+    let itemsState = [];
+
+    function fmtUgx(n) {
+      return Math.round(Number(n || 0)).toLocaleString('en-US');
+    }
+
+    async function loadPortal() {
+      const res = await fetch(`/api/boq/token/${encodeURIComponent(token)}`);
+      const data = await res.json();
+      if (!res.ok) {
+        document.getElementById('metaCard').innerHTML = `<span style="color:#fca5a5;">${data.error || 'Invalid BOQ link'}</span>`;
+        return;
+      }
+      portalData = data;
+      const r = data.record;
+      itemsState = (r.items || []).map((it) => ({ ...it }));
+
+      document.getElementById('btnViewPdf').href = `/api/boq/token/${encodeURIComponent(token)}/pdf`;
+      if (r.overallStatus === 'FINAL_APPROVED') {
+        const dl = document.getElementById('btnDlPdf');
+        dl.href = `/api/boq/token/${encodeURIComponent(token)}/pdf?download=1`;
+        dl.style.display = 'inline-flex';
+      }
+
+      const stageLabel = data.stage === 1 ? 'Stage 1: QE Validation' : data.stage === 2 ? 'Stage 2: DE Final Validation' : 'Final Approved BOQ (Read-Only)';
+      document.getElementById('hdrSub').textContent = `${r.siteId} • ${stageLabel}`;
+
+      document.getElementById('metaCard').innerHTML = `
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div>
+            <div class="mono" style="color:#93c5fd;">${r.boqRefNumber}</div>
+            <div style="font-size:16px;font-weight:800;margin-top:2px;">${r.siteId} — ${r.siteName}</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:4px;">
+              Build Partner: <strong>${r.buildPartner || '-'}</strong> | Grid Partner: <strong>${r.gridPartner || '-'}</strong>
+            </div>
+            <div style="font-size:12px;color:var(--muted);margin-top:4px;">
+              QE: ${r.qeName || '-'} (${r.qePhone || '-'}) • DE: ${r.deName || '-'} (${r.dePhone || '-'}) • BP Rep: ${r.bpRepPhone || '-'}
+            </div>
+          </div>
+          <div>
+            <span class="pill ${r.overallStatus === 'FINAL_APPROVED' ? 'pill-ok' : 'pill-warn'}">${r.overallStatus}</span>
+          </div>
+        </div>
+      `;
+
+      if (data.isStageActive) {
+        document.getElementById('actionCard').style.display = 'block';
+        document.getElementById('actionTitle').textContent = data.stage === 1
+          ? 'Stage 1: QE Quantity Validation (Routes to DE next)'
+          : 'Stage 2: DE Final Validation (Finalises Amount, Emails & Notifies Build Partner)';
+        document.getElementById('actorName').value = data.stage === 1 ? (r.qeName || '') : (r.deName || '');
+        document.getElementById('actorPhone').value = data.stage === 1 ? (r.qePhone || '') : (r.dePhone || '');
+        document.getElementById('submitBtn').textContent = data.stage === 1
+          ? '✅ Validate & Route to DE'
+          : '✅ Final Approve BOQ & Notify';
+      }
+
+      recalcAndRender();
+    }
+
+    function recalcTotalsLocal() {
+      let labSub = 0, labQe = 0, labDe = 0;
+      let totSub = 0, totQe = 0, totDe = 0;
+      for (const it of itemsState) {
+        if (it.autoLabour) continue;
+        const p = Number(it.unitPrice || 0);
+        it.submittedAmount = Math.round(Number(it.submittedQty || 0) * p);
+        it.qeAmount = Math.round(Number(it.qeQty ?? it.submittedQty ?? 0) * p);
+        it.deAmount = Math.round(Number(it.deQty ?? it.qeQty ?? it.submittedQty ?? 0) * p);
+        totSub += it.submittedAmount;
+        totQe += it.qeAmount;
+        totDe += it.deAmount;
+        if (it.includeInLabour) {
+          labSub += it.submittedAmount;
+          labQe += it.qeAmount;
+          labDe += it.deAmount;
+        }
+      }
+      for (const it of itemsState) {
+        if (!it.autoLabour) continue;
+        const rate = Number(it.labourRate || 0.18);
+        it.submittedAmount = Math.round(labSub * rate);
+        it.qeAmount = Math.round(labQe * rate);
+        it.deAmount = Math.round(labDe * rate);
+        totSub += it.submittedAmount;
+        totQe += it.qeAmount;
+        totDe += it.deAmount;
+      }
+      return { totSub, totQe, totDe };
+    }
+
+    function recalcAndRender() {
+      const { totSub, totQe, totDe } = recalcTotalsLocal();
+      document.getElementById('summaryStrip').innerHTML = `
+        <div class="sum-box"><div class="lbl">Submitted Total</div><div class="val">UGX ${fmtUgx(totSub)}</div></div>
+        <div class="sum-box"><div class="lbl">QE Validated Total</div><div class="val" style="color:#fcd34d;">UGX ${fmtUgx(totQe)}</div></div>
+        <div class="sum-box"><div class="lbl">Final Approved (DE)</div><div class="val" style="color:#86efac;">UGX ${fmtUgx(totDe)}</div></div>
+      `;
+      renderItemsTable();
+    }
+
+    function onQtyChange(idx, val) {
+      const q = Math.max(0, Number(val || 0));
+      const it = itemsState[idx];
+      if (!it || it.autoLabour) return;
+      if (portalData.stage === 1) {
+        it.qeQty = q;
+        it.deQty = q;
+      } else if (portalData.stage === 2) {
+        it.deQty = q;
+      }
+      recalcAndRender();
+    }
+
+    function onRemarkChange(idx, val) {
+      const it = itemsState[idx];
+      if (!it) return;
+      if (portalData.stage === 1) it.qeRemark = val;
+      else if (portalData.stage === 2) it.deRemark = val;
+      renderItemsTable();
+    }
+
+    function renderItemsTable() {
+      const showAll = document.getElementById('chkShowAll').checked;
+      const stg = portalData.stage;
+      const active = portalData.isStageActive;
+      const tbody = document.getElementById('itemsTbody');
+
+      const rows = [];
+      itemsState.forEach((it, idx) => {
+        const hasVal = it.autoLabour || it.submittedQty > 0 || it.qeQty > 0 || it.deQty > 0 || it.qeRemark || it.deRemark;
+        if (!showAll && !hasVal) return;
+
+        const prevQty = stg === 1 ? Number(it.submittedQty || 0) : Number(it.qeQty ?? it.submittedQty ?? 0);
+        const curQty = stg === 1 ? Number(it.qeQty ?? it.submittedQty ?? 0) : Number(it.deQty ?? it.qeQty ?? 0);
+        const isIncreased = active && !it.autoLabour && curQty > prevQty;
+        const curRemark = stg === 1 ? (it.qeRemark || '') : (it.deRemark || '');
+        const needsRemark = isIncreased && !String(curRemark).trim();
+
+        const amt = stg === 1 ? it.qeAmount : it.deAmount;
+
+        const qeCell = active && stg === 1 && !it.autoLabour
+          ? `<input class="qty-input" type="number" min="0" step="any" value="${it.qeQty}" onchange="onQtyChange(${idx}, this.value)" />`
+          : (it.autoLabour ? '<span class="pill pill-info">Auto 18%</span>' : it.qeQty);
+
+        const deCell = active && stg === 2 && !it.autoLabour
+          ? `<input class="qty-input" type="number" min="0" step="any" value="${it.deQty}" onchange="onQtyChange(${idx}, this.value)" />`
+          : (it.autoLabour ? '<span class="pill pill-info">Auto 18%</span>' : it.deQty);
+
+        const remCell = active && !it.autoLabour
+          ? `<input type="text" class="${needsRemark ? 'remark-required' : ''}" value="${curRemark.replace(/"/g, '&quot;')}" placeholder="${isIncreased ? 'REQUIRED: reason for increase' : 'Optional remark'}" oninput="onRemarkChange(${idx}, this.value)" />`
+          : `<span style="font-size:11px;color:var(--muted);">${it.deRemark || it.qeRemark || '-'}</span>`;
+
+        rows.push(`
+          <tr class="${it.autoLabour ? 'labour-row' : (isIncreased ? 'inc-row' : '')}">
+            <td class="mono">${it.itemCode}</td>
+            <td><strong>${it.description}</strong></td>
+            <td>${it.uom}</td>
+            <td style="text-align:right;">${it.autoLabour ? '18%' : fmtUgx(it.unitPrice)}</td>
+            <td style="text-align:right;">${it.autoLabour ? '-' : it.submittedQty}</td>
+            <td style="text-align:right;">${qeCell}</td>
+            <td style="text-align:right;">${deCell}</td>
+            <td style="text-align:right;font-weight:700;">${fmtUgx(amt)}</td>
+            <td style="min-width:170px;">${remCell}</td>
+          </tr>
+        `);
+      });
+
+      tbody.innerHTML = rows.join('');
+    }
+
+    async function submitBoq() {
+      const msgEl = document.getElementById('submitMsg');
+      msgEl.textContent = 'Submitting...';
+      msgEl.style.color = '#93c5fd';
+
+      const stg = portalData.stage;
+      const itemsPayload = itemsState
+        .filter((it) => !it.autoLabour)
+        .map((it) => ({
+          itemCode: it.itemCode,
+          qty: stg === 1 ? it.qeQty : it.deQty,
+          remark: stg === 1 ? it.qeRemark : it.deRemark
+        }));
+
+      const res = await fetch(`/api/boq/token/${encodeURIComponent(token)}/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorName: document.getElementById('actorName').value,
+          actorPhone: document.getElementById('actorPhone').value,
+          remarks: document.getElementById('overallRemarks').value,
+          items: itemsPayload
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        msgEl.textContent = json.error || 'Submission failed';
+        msgEl.style.color = '#fca5a5';
+        return;
+      }
+      msgEl.textContent = 'Submitted successfully! Reloading...';
+      msgEl.style.color = '#86efac';
+      setTimeout(() => location.reload(), 900);
+    }
+
+    loadPortal();
+  </script>
+</body>
+</html>

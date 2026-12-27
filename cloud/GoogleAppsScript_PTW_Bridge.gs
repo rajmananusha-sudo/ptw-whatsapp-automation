@@ -11,7 +11,15 @@ const CLOUD_APP_URL = 'https://ptw-whatsapp-automation.onrender.com'; // No trai
 const CLOUD_SYNC_SECRET = 'ptw-cloud-secret-2026';
 const DRIVE_ROOT_FOLDER_NAME = 'Civil Checksheet Submissions';
 const STATE_FOLDER_NAME = '_PTW_Automation_State';
+const APPROVED_BOQ_FOLDER_NAME = 'Approved BOQ Checksheets';
 const EXCEL_REPORT_FILENAME = 'PTW_Workflow_Summary_Report.xlsx';
+
+function isEligibleUgBoqName(fileName) {
+  const lower = String(fileName || '').toLowerCase();
+  if (!lower.endsWith('.pdf')) return false;
+  if (!lower.startsWith('ug-')) return false;
+  return lower.indexOf('grid boq') !== -1 || /\bboq\b/.test(lower);
+}
 
 function isEligibleUgPtwName(fileName) {
   const lower = String(fileName || '').toLowerCase();
@@ -67,12 +75,19 @@ function upsertBinaryFile(folder, fileName, mimeType, bytes) {
   return folder.createFile(blob).getId();
 }
 
+function getApprovedBoqFolder() {
+  const root = getRootFolder();
+  const existing = root.getFoldersByName(APPROVED_BOQ_FOLDER_NAME);
+  if (existing.hasNext()) return existing.next();
+  return root.createFolder(APPROVED_BOQ_FOLDER_NAME);
+}
+
 function collectUgPtwFiles(folder, countryHint, siteHint, out) {
   const files = folder.getFiles();
   while (files.hasNext()) {
     const file = files.next();
     const name = file.getName();
-    if (isEligibleUgPtwName(name)) {
+    if (isEligibleUgPtwName(name) || isEligibleUgBoqName(name)) {
       out.push({
         file: file,
         country: countryHint || 'Uganda',
@@ -84,7 +99,7 @@ function collectUgPtwFiles(folder, countryHint, siteHint, out) {
   while (subs.hasNext()) {
     const sub = subs.next();
     const subName = sub.getName();
-    if (subName === STATE_FOLDER_NAME) continue;
+    if (subName === STATE_FOLDER_NAME || subName === APPROVED_BOQ_FOLDER_NAME) continue;
     if (/^(zambia|nigeria|zm-|ng-)/i.test(subName)) continue;
     const nextCountry = /^uganda$/i.test(subName) ? 'Uganda' : countryHint;
     const nextSite = /^ug-/i.test(subName) ? subName : siteHint;
@@ -232,6 +247,46 @@ function doPost(e) {
       if (!files.hasNext()) return jsonOut({ ok: false, error: 'Asset not found' });
       const b64 = Utilities.base64Encode(files.next().getBlob().getBytes());
       return jsonOut({ ok: true, base64: b64 });
+    }
+
+    if (body.action === 'save_approved_boq_and_email' && body.base64) {
+      const boqFolder = getApprovedBoqFolder();
+      const bytes = Utilities.base64Decode(body.base64);
+      const fileName = body.fileName || ('Approved_BOQ_' + (body.siteId || 'Site') + '.pdf');
+      const fileId = upsertBinaryFile(boqFolder, fileName, 'application/pdf', bytes);
+
+      const recipients = Array.isArray(body.recipients) && body.recipients.length
+        ? body.recipients
+        : [
+            'rajendra.singh1@industowers.com',
+            'A-Allan.Lochaim@industowers.com',
+            'Hamza.Yiga@industowers.com',
+            'Afzal.A@industowers.com',
+            'QESH.uganda@industowers.com'
+          ];
+      const blob = Utilities.newBlob(bytes, 'application/pdf', fileName);
+      const amt = Number(body.finalApprovedTotal || 0).toLocaleString('en-US');
+      const subject = 'Final Approved BOQ Checksheet - ' + (body.siteId || '') + ' ' + (body.siteName || '');
+      const htmlBody =
+        '<p>Dear Team,</p>' +
+        '<p>The Grid BOQ Checksheet has been <strong>Final Approved after DE Validation</strong>.</p>' +
+        '<ul>' +
+        '<li><strong>BOQ Ref:</strong> ' + (body.boqRefNumber || '-') + '</li>' +
+        '<li><strong>Site:</strong> ' + (body.siteId || '-') + ' - ' + (body.siteName || '-') + '</li>' +
+        '<li><strong>Build Partner:</strong> ' + (body.buildPartner || '-') + '</li>' +
+        '<li><strong>Final Approved Amount:</strong> UGX ' + amt + '</li>' +
+        '</ul>' +
+        '<p>The Final Approved BOQ PDF is attached and saved in Google Drive under <em>Civil Checksheet Submissions / ' + APPROVED_BOQ_FOLDER_NAME + '</em>.</p>' +
+        '<p>Regards,<br/>IMAPP Africa (PTW+BOQ)</p>';
+
+      MailApp.sendEmail({
+        to: recipients.join(','),
+        subject: subject,
+        htmlBody: htmlBody,
+        attachments: [blob]
+      });
+
+      return jsonOut({ ok: true, fileId: fileId, emailedTo: recipients.length });
     }
 
     return jsonOut({ ok: false, error: 'Unknown action' });
