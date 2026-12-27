@@ -142,7 +142,9 @@ function scanNewUgPtwPdfs() {
 
   list.forEach(function (item) {
     const id = item.file.getId();
-    if (seen[id]) return;
+    const updatedAt = item.file.getLastUpdated().getTime();
+    const isBoq = isEligibleUgBoqName(item.file.getName());
+    if (seen[id] && (!isBoq || seen[id] >= updatedAt)) return;
 
     const blob = item.file.getBlob();
     const payload = {
@@ -162,7 +164,7 @@ function scanNewUgPtwPdfs() {
     });
 
     if (resp.getResponseCode() >= 200 && resp.getResponseCode() < 300) {
-      seen[id] = Date.now();
+      seen[id] = updatedAt;
       sent++;
     } else {
       Logger.log('Failed intake for ' + item.file.getName() + ': ' + resp.getContentText());
