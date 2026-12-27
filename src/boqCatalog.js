@@ -43,9 +43,9 @@ function normalizeUgandaPhone(raw) {
 
 function extractBoqStage(source = '') {
   const s = String(source || '').toLowerCase();
-  if (/\bcasting\b/.test(s)) return 'Casting';
-  if (/\brfai\b/.test(s)) return 'RFAI';
-  if (/\bfat\b/.test(s)) return 'FAT';
+  if (/(?:^|[^a-z])casting(?:[^a-z]|$)/.test(s)) return 'Casting';
+  if (/(?:^|[^a-z])rfai(?:[^a-z]|$)/.test(s)) return 'RFAI';
+  if (/(?:^|[^a-z])fat(?:[^a-z]|$)/.test(s)) return 'FAT';
   return 'Grid';
 }
 

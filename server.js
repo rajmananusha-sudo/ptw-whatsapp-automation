@@ -634,7 +634,7 @@ function summarizeBoqRecord(r, includeUrls = true) {
   return {
     id: r.id,
     boqType: r.boqType,
-    boqStage: r.boqStage || (/\bcasting\b/i.test(`${r.boqType} ${r.fileName}`) ? 'Casting' : /\brfai\b/i.test(`${r.boqType} ${r.fileName}`) ? 'RFAI' : /\bfat\b/i.test(`${r.boqType} ${r.fileName}`) ? 'FAT' : 'Grid'),
+    boqStage: r.boqStage || (/(?:^|[^a-z])casting(?:[^a-z]|$)/i.test(`${r.boqType} ${r.fileName}`) ? 'Casting' : /(?:^|[^a-z])rfai(?:[^a-z]|$)/i.test(`${r.boqType} ${r.fileName}`) ? 'RFAI' : /(?:^|[^a-z])fat(?:[^a-z]|$)/i.test(`${r.boqType} ${r.fileName}`) ? 'FAT' : 'Grid'),
     boqRefNumber: r.boqRefNumber,
     country: r.country,
     siteId: r.siteId,
