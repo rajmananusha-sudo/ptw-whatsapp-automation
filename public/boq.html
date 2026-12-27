@@ -21,7 +21,7 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
     }
@@ -110,6 +110,14 @@
       <div>
         <h1>IMAPP Africa (PTW+BOQ) — Grid BOQ</h1>
         <div id="hdrSub" style="font-size:12px;color:#93c5fd;">Loading BOQ...</div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;background:var(--card2);padding:12px;border-radius:14px;margin-bottom:14px;">
+      <div style="flex:1;min-width:180px;background:var(--blue);color:white;padding:10px;border-radius:10px;text-align:center;font-size:18px;font-weight:bold;">
+        PTW Check
+      </div>
+      <div style="flex:1;min-width:180px;background:var(--green);color:white;padding:10px;border-radius:10px;text-align:center;font-size:18px;font-weight:bold;">
+        BOQ Validation
       </div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -367,7 +375,7 @@
         if (!showAll && !visibleInStage) return;
 
         const prevQty = stg === 1 ? Number(it.submittedQty || 0) : Number(it.qeQty ?? it.submittedQty ?? 0);
-        const curQty = stg === 1 ? Number(it.qeQty ?? it.submittedQty ?? 0) : Number(it.deQty ?? it.qeQty ?? 0);
+        const curQty = stg === 1 ? Number(it.qeQty ?? it.submittedQty ?? 0) : Number(it.deQty ?? it.qeQty ?? it.submittedQty ?? 0);
         const isIncreased = active && !it.autoLabour && curQty > prevQty;
         const curRemark = stg === 1 ? (it.qeRemark || '') : (it.deRemark || '');
         const needsRemark = isIncreased && !String(curRemark).trim();

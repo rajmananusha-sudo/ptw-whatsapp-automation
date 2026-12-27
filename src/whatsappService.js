@@ -134,6 +134,8 @@ class WhatsAppService extends EventEmitter {
         browser: Browsers.windows('Chrome'),
         syncFullHistory: false,
         markOnlineOnConnect: false,
+        keepAliveIntervalMs: 25000,
+        connectTimeoutMs: 25000,
         getMessage: async (key) => {
           return this.sentMessageCache.get(key?.id)?.message || undefined;
         }
@@ -227,14 +229,35 @@ class WhatsAppService extends EventEmitter {
     this.emit('status', this.getStatus());
   }
 
-  async sendMessageToPhone(phone, text, pdfAttachmentPath = null, pdfFileName = null) {
-    if (this.status === 'connecting') {
-      const start = Date.now();
-      while (this.status === 'connecting' && Date.now() - start < 8000) {
-        await new Promise((r) => setTimeout(r, 400));
-      }
+  async _withTimeout(promise, ms, label) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      if (timer.unref) timer.unref();
+    });
+    try {
+      return await Promise.race([promise, timeout]);
+    } finally {
+      clearTimeout(timer);
     }
-    if (this.status !== 'connected' || !this.sock) {
+  }
+
+  async _waitConnected(maxWaitMs = 10000) {
+    if (this.status === 'connected' && this.sock) return true;
+    if ((this.status === 'disconnected' || this.status === 'error') && fs.existsSync(path.join(AUTH_DIR, 'creds.json'))) {
+      this.connect().catch(() => {});
+    }
+    const start = Date.now();
+    while (this.status !== 'connected' && Date.now() - start < maxWaitMs) {
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    return this.status === 'connected' && Boolean(this.sock);
+  }
+
+  async sendMessageToPhone(phone, text, pdfAttachmentPath = null, pdfFileName = null) {
+    const connected = await this._waitConnected(10000);
+    if (!connected) {
+      this.store.addLog('error', `WhatsApp send skipped for ${phone}: WhatsApp not connected (${this.status})`);
       return { ok: false, phone, error: 'WhatsApp not connected' };
     }
     const digits = normalizePhone(phone);
@@ -244,14 +267,14 @@ class WhatsAppService extends EventEmitter {
 
     let jid = `${digits}@s.whatsapp.net`;
     try {
-      const lookupList = await this.sock.onWhatsApp(digits);
+      const lookupList = await this._withTimeout(this.sock.onWhatsApp(digits), 10000, 'onWhatsApp');
       const lookup = Array.isArray(lookupList) ? lookupList[0] : null;
-      if (!lookup || lookup.exists === false) {
+      if (lookup && lookup.exists === false) {
         const msg = `WhatsApp pre-check failed for +${digits}: number is not registered on WhatsApp.`;
         this.store.addLog('warn', msg);
         return { ok: false, phone: digits, error: 'Number not registered on WhatsApp' };
       }
-      if (lookup.jid) {
+      if (lookup?.jid) {
         jid = lookup.jid;
       }
     } catch (lookupErr) {
@@ -268,23 +291,46 @@ class WhatsAppService extends EventEmitter {
       }
     };
 
-    try {
-      const sentText = await this.sock.sendMessage(jid, { text });
+    const trySendOnce = async () => {
+      const sentText = await this._withTimeout(this.sock.sendMessage(jid, { text }), 15000, 'sendMessage');
       cacheSent(sentText);
       if (pdfAttachmentPath && fs.existsSync(pdfAttachmentPath)) {
         const fileBuffer = fs.readFileSync(pdfAttachmentPath);
-        const sentDoc = await this.sock.sendMessage(jid, {
-          document: fileBuffer,
-          mimetype: 'application/pdf',
-          fileName: pdfFileName || path.basename(pdfAttachmentPath)
-        });
+        const sentDoc = await this._withTimeout(
+          this.sock.sendMessage(jid, {
+            document: fileBuffer,
+            mimetype: 'application/pdf',
+            fileName: pdfFileName || path.basename(pdfAttachmentPath)
+          }),
+          20000,
+          'sendDocument'
+        );
         cacheSent(sentDoc);
       }
+      return sentText;
+    };
+
+    try {
+      const sentText = await trySendOnce();
       return { ok: true, phone: digits, jid, messageId: sentText?.key?.id || null };
     } catch (err) {
       const detail = err?.output?.payload?.message || err?.data || err?.message || String(err);
-      this.store.addLog('error', `WhatsApp send failed for +${digits}: ${detail}`);
-      return { ok: false, phone: digits, error: String(detail) };
+      this.store.addLog('warn', `WhatsApp first send attempt failed for +${digits} (${detail}); reconnecting & retrying...`);
+      try {
+        if (this.sock) {
+          try { this.sock.end(undefined); } catch {}
+          this.sock = null;
+        }
+        this.status = 'disconnected';
+        const reconnected = await this._waitConnected(12000);
+        if (!reconnected) throw new Error('Reconnect timed out');
+        const sentRetry = await trySendOnce();
+        return { ok: true, phone: digits, jid, messageId: sentRetry?.key?.id || null };
+      } catch (retryErr) {
+        const retryDetail = retryErr?.output?.payload?.message || retryErr?.data || retryErr?.message || String(retryErr);
+        this.store.addLog('error', `WhatsApp send failed for +${digits} after retry: ${retryDetail}`);
+        return { ok: false, phone: digits, error: String(retryDetail) };
+      }
     }
   }
 

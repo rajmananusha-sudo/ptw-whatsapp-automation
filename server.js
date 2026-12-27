@@ -669,20 +669,37 @@ function summarizeBoqRecord(r, includeUrls = true) {
       decision: r.stage1?.decision,
       actorName: r.stage1?.actorName,
       timestamp: r.stage1?.timestamp,
-      remarks: r.stage1?.remarks
+      remarks: r.stage1?.remarks,
+      waStatus: r.stage1?.waStatus || null
     },
     stage2: {
       status: r.stage2?.status,
       decision: r.stage2?.decision,
       actorName: r.stage2?.actorName,
       timestamp: r.stage2?.timestamp,
-      remarks: r.stage2?.remarks
+      remarks: r.stage2?.remarks,
+      waStatus: r.stage2?.waStatus || null
     }
   };
 }
 
 app.get('/api/boq', (req, res) => {
   res.json(store.getAllBoqRecords().map((r) => summarizeBoqRecord(r, true)));
+});
+
+app.post('/api/boq/:id/re-notify', async (req, res) => {
+  try {
+    const rec = store.getBoqRecord(req.params.id);
+    if (!rec) return res.status(404).json({ ok: false, error: 'BOQ not found' });
+    const stage =
+      rec.overallStatus === 'PENDING_QE' ? 1 :
+      rec.overallStatus === 'PENDING_DE' ? 2 :
+      rec.overallStatus === 'FINAL_APPROVED' ? 3 : 1;
+    const result = await boqManager.dispatchBoqStageNotification(rec, stage);
+    res.json({ ok: Boolean(result?.ok), stage, result });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 app.get('/api/field/boq', (req, res) => {

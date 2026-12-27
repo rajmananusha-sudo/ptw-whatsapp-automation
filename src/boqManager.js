@@ -141,6 +141,7 @@ class BoqManager {
         dePhone: extracted.dePhone || '',
         bpRepName: extracted.bpRepName || '',
         bpRepPhone: extracted.bpRepPhone || '',
+        bpSignatureDataUrl: extracted.bpSignatureDataUrl || null,
         fileName: meta.fileName,
         drivePath: norm,
         driveFileId: extraMeta.driveFileId || null,
@@ -249,6 +250,7 @@ class BoqManager {
     );
     rec.bpRepName = extracted.bpRepName || rec.bpRepName;
     rec.bpRepPhone = extracted.bpRepPhone || rec.bpRepPhone;
+    if (extracted.bpSignatureDataUrl) rec.bpSignatureDataUrl = extracted.bpSignatureDataUrl;
     rec.qeName = extracted.qeName || rec.qeName;
     rec.qePhone = extracted.qePhone || rec.qePhone;
     rec.deName = extracted.deName || rec.deName;
@@ -265,52 +267,59 @@ class BoqManager {
   }
 
   async dispatchBoqStageNotification(record, stage) {
+    let phone = '';
+    let msg = '';
+    let stageObj = null;
+
     if (stage === 1) {
-      const phone = normalizeUgandaPhone(record.qePhone);
+      phone = normalizeUgandaPhone(record.qePhone);
+      stageObj = record.stage1;
       if (!phone) {
         this.store.addLog('warn', `BOQ ${record.id} (${record.siteId}): Missing valid +256 QE Mobile Number.`);
         return { ok: false, error: 'Missing QE +256 mobile number' };
       }
       const url = this.buildBoqUrl(record.stage1.token);
-      const msg = [
+      const waLink = `https://wa.me/${phone.replace(/[^\d]/g, '')}`;
+      msg = [
         `*IMAPP Africa (PTW+BOQ) — Stage 1: QE Validation*`,
         `Site: *${record.siteId}* (${record.siteName})`,
         `Partner: ${record.buildPartner || '-'} | Ref: ${record.boqRefNumber}`,
         `Submitted Amount: *UGX ${fmtUgx(record.totals?.submittedTotal)}*`,
         ``,
         `Dear ${record.qeName || 'QE'}, please validate BOQ quantities & remarks:`,
-        url
+        url,
+        ``,
+        `📱 *Quick Contact:* ${waLink}`
       ].join('\n');
-      return this.whatsapp.sendMessageToPhone(phone, msg);
-    }
-
-    if (stage === 2) {
-      const phone = normalizeUgandaPhone(record.dePhone);
+    } else if (stage === 2) {
+      phone = normalizeUgandaPhone(record.dePhone);
+      stageObj = record.stage2;
       if (!phone) {
         this.store.addLog('warn', `BOQ ${record.id} (${record.siteId}): Missing valid +256 DE Mobile Number.`);
         return { ok: false, error: 'Missing DE +256 mobile number' };
       }
       const url = this.buildBoqUrl(record.stage2.token);
-      const msg = [
+      const waLink = `https://wa.me/${phone.replace(/[^\d]/g, '')}`;
+      msg = [
         `*IMAPP Africa (PTW+BOQ) — Stage 2: DE Final Validation*`,
         `Site: *${record.siteId}* (${record.siteName})`,
         `Partner: ${record.buildPartner || '-'} | Ref: ${record.boqRefNumber}`,
         `QE Validated Amount: *UGX ${fmtUgx(record.totals?.qeTotal)}*`,
         ``,
         `Dear ${record.deName || 'DE'}, QE has validated. Please review & finalise quantities:`,
-        url
+        url,
+        ``,
+        `📱 *Quick Contact:* ${waLink}`
       ].join('\n');
-      return this.whatsapp.sendMessageToPhone(phone, msg);
-    }
-
-    if (stage === 3) {
-      const phone = normalizeUgandaPhone(record.bpRepPhone);
+    } else if (stage === 3) {
+      phone = normalizeUgandaPhone(record.bpRepPhone);
+      stageObj = record.stage3;
       if (!phone) {
         this.store.addLog('warn', `BOQ ${record.id} (${record.siteId}): Approved, but missing BP Representative +256 mobile number.`);
         return { ok: false, error: 'Missing BP Rep +256 mobile number' };
       }
       const url = this.buildBoqUrl(record.stage3.token);
-      const msg = [
+      msg = [
         `*IMAPP Africa (PTW+BOQ) — Final Approved BOQ*`,
         `Site: *${record.siteId}* (${record.siteName})`,
         `Partner: ${record.buildPartner || '-'} | Ref: ${record.boqRefNumber}`,
@@ -319,9 +328,22 @@ class BoqManager {
         `Your BOQ Checksheet is Final Approved by DE. View & download Final Approved BOQ:`,
         url
       ].join('\n');
-      return this.whatsapp.sendMessageToPhone(phone, msg);
+    } else {
+      return { ok: false, error: 'Unknown stage' };
     }
-    return { ok: false, error: 'Unknown stage' };
+
+    const res = await this.whatsapp.sendMessageToPhone(phone, msg);
+    if (stageObj) {
+      stageObj.waStatus = res?.ok ? 'SENT' : `FAILED: ${res?.error || 'unknown'}`;
+      stageObj.waSentAt = new Date().toISOString();
+      this.store.saveBoqRecord(record);
+    }
+    if (res?.ok) {
+      this.store.addLog('success', `BOQ ${record.id} Stage ${stage} WhatsApp sent to ${phone}.`);
+    } else {
+      this.store.addLog('error', `BOQ ${record.id} Stage ${stage} WhatsApp FAILED for ${phone}: ${res?.error || 'unknown'}`);
+    }
+    return res;
   }
 
   async submitBoqStage(token, payload = {}) {
@@ -433,6 +455,7 @@ class BoqManager {
       signatureDataUrl: signatureDataUrl || record.stage2?.signatureDataUrl || null,
       timestamp: nowIso
     };
+
     const stage3Token = this.store.createBoqToken(record.id, 3);
     record.stage3 = {
       ...record.stage3,

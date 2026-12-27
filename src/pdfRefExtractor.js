@@ -337,5 +337,8 @@ module.exports = {
   extractPtwRefFromFilename,
   normalizePtwRefMatch,
   formatCallablePhone,
+  enqueueOcr,
+  getSharedOcrWorker,
+  scheduleOcrWorkerCleanup,
   shutdownOcrWorker
 };

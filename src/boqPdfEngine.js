@@ -1,5 +1,9 @@
 const fs = require('fs');
+const path = require('path');
 const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
+const sharp = require('sharp');
+sharp.cache(false);
+sharp.concurrency(1);
 const { formatDisplayTime } = require('./pdfEngine');
 
 function safeText(str) {
@@ -7,6 +11,76 @@ function safeText(str) {
     .replace(/[^\x20-\x7E]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+async function removeSignatureBackground(imgBuf) {
+  try {
+    const { data, info } = await sharp(imgBuf)
+      .rotate()
+      .resize({ width: 520, height: 260, fit: 'inside', withoutEnlargement: true })
+      .grayscale()
+      .normalize()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    const { width, height } = info;
+    if (!width || !height || !data.length) return imgBuf;
+
+    // Estimate paper background brightness using 75th percentile luminance
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < data.length; i++) hist[data[i]]++;
+    const target = Math.floor(data.length * 0.75);
+    let cum = 0;
+    let p75 = 220;
+    for (let v = 0; v < 256; v++) {
+      cum += hist[v];
+      if (cum >= target) {
+        p75 = v;
+        break;
+      }
+    }
+    const cutoff = Math.min(220, Math.max(110, p75 - 22));
+
+    const rgba = Buffer.alloc(width * height * 4);
+    let inkPixels = 0;
+    for (let i = 0; i < data.length; i++) {
+      const lum = data[i];
+      const o = i * 4;
+      if (lum >= cutoff) {
+        rgba[o] = 255;
+        rgba[o + 1] = 255;
+        rgba[o + 2] = 255;
+        rgba[o + 3] = 0;
+      } else {
+        const strength = Math.min(1, ((cutoff - lum) / Math.max(1, cutoff)) * 2.1);
+        const alpha = Math.max(40, Math.min(255, Math.round(strength * 255)));
+        rgba[o] = 15;
+        rgba[o + 1] = 23;
+        rgba[o + 2] = 42;
+        rgba[o + 3] = alpha;
+        inkPixels++;
+      }
+    }
+
+    if (inkPixels === 0) {
+      return await sharp(imgBuf).png().toBuffer();
+    }
+
+    let outSharp = sharp(rgba, { raw: { width, height, channels: 4 } });
+    try {
+      const trimmed = await outSharp.trim({ threshold: 10 }).png().toBuffer();
+      return trimmed;
+    } catch {
+      return await sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
+    }
+  } catch {
+    return imgBuf;
+  }
+}
+
+async function cleanSignatureToDataUrl(imgBuf) {
+  const pngBuf = await removeSignatureBackground(imgBuf);
+  return `data:image/png;base64,${pngBuf.toString('base64')}`;
 }
 
 function fmtUgx(n) {
@@ -202,40 +276,47 @@ async function rebuildBoqPdfWithApproval(record) {
   });
   y -= 18;
 
-  const sigBoxW = (pageW - margin * 2 - 14) / 2;
-  const sigBoxH = 68;
+  const sigGap = 10;
+  const sigBoxW = (pageW - margin * 2 - sigGap * 2) / 3;
+  const sigBoxH = 74;
+  const bpSig = record.bpSignatureDataUrl || record.stage3?.signatureDataUrl || null;
   const sigStages = [
-    { label: `QE Sign: ${truncateText(record.stage1?.actorName || record.qeName || '-', 28)}`, dataUrl: record.stage1?.signatureDataUrl, x: margin },
-    { label: `DE Sign: ${truncateText(record.stage2?.actorName || record.deName || '-', 28)}`, dataUrl: record.stage2?.signatureDataUrl, x: margin + sigBoxW + 14 }
+    { label: `QE Sign: ${truncateText(record.stage1?.actorName || record.qeName || '-', 24)}`, dataUrl: record.stage1?.signatureDataUrl, x: margin, w: sigBoxW },
+    { label: `DE Sign: ${truncateText(record.stage2?.actorName || record.deName || '-', 24)}`, dataUrl: record.stage2?.signatureDataUrl, x: margin + sigBoxW + sigGap, w: sigBoxW },
+    { label: `BP Sign: ${truncateText(record.bpRepName || record.buildPartner || '-', 24)}`, dataUrl: bpSig, x: margin + (sigBoxW + sigGap) * 2, w: sigBoxW }
   ];
   for (const s of sigStages) {
     page.drawRectangle({
       x: s.x,
       y: y - sigBoxH,
-      width: sigBoxW,
+      width: s.w,
       height: sigBoxH,
-      color: rgb(0.98, 0.99, 1),
-      borderColor: rgb(0.78, 0.83, 0.9),
+      color: rgb(1, 1, 1),
+      borderColor: rgb(0.75, 0.8, 0.88),
       borderWidth: 0.75
     });
     page.drawText(s.label, {
       x: s.x + 6,
       y: y - 12,
-      size: 7.5,
+      size: 7,
       font: bold,
       color: rgb(0.15, 0.2, 0.3)
     });
     if (s.dataUrl && s.dataUrl.includes('base64,')) {
       try {
         const b64 = s.dataUrl.split('base64,')[1];
-        const imgBytes = Buffer.from(b64, 'base64');
-        const embedded = s.dataUrl.startsWith('data:image/jpeg') || s.dataUrl.startsWith('data:image/jpg')
-          ? await pdfDoc.embedJpg(imgBytes)
-          : await pdfDoc.embedPng(imgBytes);
-        const dims = embedded.scaleToFit(sigBoxW - 14, sigBoxH - 22);
+        const rawBytes = Buffer.from(b64, 'base64');
+        const imgBytes = await removeSignatureBackground(rawBytes);
+        const embedded = await pdfDoc.embedPng(imgBytes);
+        const boxWidth = s.w - 14;
+        const boxHeight = sigBoxH - 22;
+        const dims = embedded.scaleToFit(boxWidth, boxHeight);
+        const drawX = s.x + 7 + (boxWidth - dims.width) / 2;
+        const drawY = y - sigBoxH + 5 + (boxHeight - dims.height) / 2;
+
         page.drawImage(embedded, {
-          x: s.x + 7,
-          y: y - sigBoxH + 6,
+          x: drawX,
+          y: drawY,
           width: dims.width,
           height: dims.height
         });
@@ -249,5 +330,7 @@ async function rebuildBoqPdfWithApproval(record) {
 }
 
 module.exports = {
-  rebuildBoqPdfWithApproval
+  rebuildBoqPdfWithApproval,
+  removeSignatureBackground,
+  cleanSignatureToDataUrl
 };

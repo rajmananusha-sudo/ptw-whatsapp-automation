@@ -1,25 +1,65 @@
 const fs = require('fs');
 const path = require('path');
-const zlib = require('zlib');
 const pdfParse = require('pdf-parse');
 const sharp = require('sharp');
 sharp.cache(false);
 sharp.concurrency(1);
 const { PDFDocument, PDFName, PDFRawStream } = require('pdf-lib');
-const { createWorker, PSM } = require('tesseract.js');
+const zlib = require('zlib');
+const { PSM } = require('tesseract.js');
+const {
+  enqueueOcr,
+  getSharedOcrWorker,
+  scheduleOcrWorkerCleanup
+} = require('./pdfRefExtractor');
+const { cleanSignatureToDataUrl } = require('./boqPdfEngine');
 const {
   normalizeUgandaPhone,
   createInitialBoqItems,
   recalculateBoqTotals
 } = require('./boqCatalog');
 
-let boqOcrWorker = null;
-async function getBoqOcrWorker() {
-  if (!boqOcrWorker) {
-    boqOcrWorker = await createWorker('eng');
-    await boqOcrWorker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+async function extractBpSignatureFromLastImage(lastImgBuf, lastOcrData) {
+  try {
+    if (!lastImgBuf) return null;
+    const meta = await sharp(lastImgBuf).metadata();
+    const w = meta.width || 0;
+    const h = meta.height || 0;
+    if (w < 200 || h < 200) return null;
+
+    let cropTop = Math.round(h * 0.82);
+    let cropBottom = h - 12;
+
+    const lines = Array.isArray(lastOcrData?.lines) ? lastOcrData.lines : [];
+    const preMeta = lastOcrData?._preWidth && lastOcrData?._preHeight
+      ? { pw: lastOcrData._preWidth, ph: lastOcrData._preHeight }
+      : null;
+
+    const signLine = lines.find((l) => /Sign\s*of\s*Build\s*Partner/i.test(l.text || ''));
+    if (signLine && signLine.bbox && preMeta) {
+      const scaleY = h / preMeta.ph;
+      cropTop = Math.max(0, Math.round(signLine.bbox.y0 * scaleY) + 6);
+      cropBottom = Math.min(h - 10, cropTop + Math.round(h * 0.14));
+    }
+
+    const cropLeft = Math.round(w * 0.52);
+    const cropWidth = Math.max(40, w - cropLeft - 14);
+    const cropHeight = Math.max(30, cropBottom - cropTop);
+    if (cropTop + cropHeight > h || cropLeft + cropWidth > w) return null;
+
+    const cropped = await sharp(lastImgBuf)
+      .extract({ left: cropLeft, top: cropTop, width: cropWidth, height: cropHeight })
+      .toBuffer();
+
+    // Check if there are actual dark ink pixels before returning
+    const stats = await sharp(cropped).grayscale().stats();
+    const minVal = stats?.channels?.[0]?.min ?? 255;
+    if (minVal > 185) return null;
+
+    return await cleanSignatureToDataUrl(cropped);
+  } catch {
+    return null;
   }
-  return boqOcrWorker;
 }
 
 async function extractEmbeddedJpegsFromPdf(buf, maxImages = 8) {
@@ -51,17 +91,19 @@ async function extractEmbeddedJpegsFromPdf(buf, maxImages = 8) {
 async function preprocessImageForOcr(rawImgBuf) {
   try {
     const meta = await sharp(rawImgBuf).metadata();
-    if (!meta.width || meta.width < 10) return rawImgBuf;
-    const targetW = Math.min(2200, Math.max(meta.width, Math.round(meta.width * 2.3)));
-    return await sharp(rawImgBuf)
+    if (!meta.width || meta.width < 10) return { buf: rawImgBuf, width: meta.width || 0, height: meta.height || 0 };
+    const targetW = Math.min(1650, Math.max(meta.width, Math.round(meta.width * 2.0)));
+    const targetH = meta.height ? Math.round((meta.height * targetW) / meta.width) : 0;
+    const buf = await sharp(rawImgBuf)
       .resize({ width: targetW })
       .grayscale()
       .linear(1.25, -20)
       .sharpen()
       .png()
       .toBuffer();
+    return { buf, width: targetW, height: targetH };
   } catch {
-    return rawImgBuf;
+    return { buf: rawImgBuf, width: 0, height: 0 };
   }
 }
 
@@ -83,7 +125,7 @@ async function buildPageBreakOverlapStrip(imgTopBuf, imgBottomBuf) {
         { input: s1, top: 0, left: 0 },
         { input: s2, top: stripH1, left: 0 }
       ])
-      .resize({ width: Math.min(2000, Math.round(w * 2.1)) })
+      .resize({ width: Math.min(1550, Math.round(w * 1.9)) })
       .grayscale()
       .normalize()
       .sharpen()
@@ -113,7 +155,6 @@ async function extractTextViaPdfLib(buf) {
       }
       const str = raw.toString('latin1');
       if (!str.includes('Tj') && !str.includes('TJ')) continue;
-      // Extract literal (...) and hex <...> strings in PDF text operators
       const matches = str.match(/(?:\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f]+>)\s*Tj|\[(?:[^\]])*\]\s*TJ/g) || [];
       for (const m of matches) {
         const parts = m.match(/\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f]+>/g) || [];
@@ -138,49 +179,71 @@ async function extractTextViaPdfLib(buf) {
   }
 }
 
-async function extractBoqPdfText(pdfPath) {
+async function extractBoqPdfTextAndBpSign(pdfPath) {
   const buf = fs.readFileSync(pdfPath);
   let text = '';
+  let bpSignatureDataUrl = null;
   try {
     const parsed = await pdfParse(buf);
     text = String(parsed?.text || '').trim();
   } catch {}
 
   if (text.length >= 120) {
-    return text;
+    return { text, bpSignatureDataUrl };
   }
 
-  // Fallback 1: direct pdf-lib content stream text extraction (handles cases where pdf-parse conflicts)
+  // Fallback 1: direct pdf-lib content stream text extraction
   const libText = await extractTextViaPdfLib(buf);
   if (libText.length >= 120) {
-    return libText;
+    return { text: libText, bpSignatureDataUrl };
   }
   if (libText.length > text.length) text = libText;
 
-  // Image-based PDF fallback: OCR embedded page images (upscaled + overlap strip across page breaks)
+  // Image-based PDF fallback: serialized shared OCR worker (auto-terminated 5s after idle)
   try {
     const imgs = await extractEmbeddedJpegsFromPdf(buf, 8);
     if (imgs.length) {
-      const worker = await getBoqOcrWorker();
-      const chunks = [];
-      for (let i = 0; i < imgs.length; i++) {
-        const pre = await preprocessImageForOcr(imgs[i]);
-        const res = await worker.recognize(pre);
-        if (res?.data?.text) chunks.push(res.data.text);
-        if (i + 1 < imgs.length) {
-          const overlap = await buildPageBreakOverlapStrip(imgs[i], imgs[i + 1]);
-          if (overlap) {
-            const ovRes = await worker.recognize(overlap);
-            if (ovRes?.data?.text) chunks.push(ovRes.data.text);
+      const ocrResult = await enqueueOcr(async () => {
+        const worker = await getSharedOcrWorker();
+        await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+        const chunks = [];
+        let lastOcrData = null;
+        let lastRawImg = null;
+        try {
+          for (let i = 0; i < imgs.length; i++) {
+            const curImg = imgs[i];
+            const nextImg = i + 1 < imgs.length ? imgs[i + 1] : null;
+            const pre = await preprocessImageForOcr(curImg);
+            const res = await worker.recognize(pre.buf);
+            if (res?.data?.text) chunks.push(res.data.text);
+            if (i === imgs.length - 1) {
+              lastOcrData = { ...(res?.data || {}), _preWidth: pre.width, _preHeight: pre.height };
+              lastRawImg = curImg;
+            }
+            if (nextImg) {
+              const overlap = await buildPageBreakOverlapStrip(curImg, nextImg);
+              if (overlap) {
+                const ovRes = await worker.recognize(overlap);
+                if (ovRes?.data?.text) chunks.push(ovRes.data.text);
+              }
+            }
+            imgs[i] = null; // Free page buffer immediately to keep RSS well under 512MB
           }
+          const extractedBpSig = await extractBpSignatureFromLastImage(lastRawImg, lastOcrData);
+          return { ocrText: chunks.join('\n').trim(), extractedBpSig };
+        } finally {
+          await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO }).catch(() => {});
+          scheduleOcrWorkerCleanup();
         }
+      });
+      if (ocrResult?.extractedBpSig) bpSignatureDataUrl = ocrResult.extractedBpSig;
+      if (ocrResult?.ocrText && ocrResult.ocrText.length > text.length) {
+        return { text: ocrResult.ocrText, bpSignatureDataUrl };
       }
-      const ocrText = chunks.join('\n').trim();
-      if (ocrText.length > text.length) return ocrText;
     }
   } catch {}
 
-  return text;
+  return { text, bpSignatureDataUrl };
 }
 
 function matchLabelValue(text, patterns) {
@@ -188,7 +251,6 @@ function matchLabelValue(text, patterns) {
     const m = text.match(re);
     if (m && m[1]) {
       let v = m[1].replace(/\s+/g, ' ').trim();
-      // Strip trailing next-field leak like "- QE Name: -"
       v = v.replace(/\s+(?:QE|DE|Build|Grid|Country|Report|Site)\s+[A-Za-z]+:.*$/i, '').trim();
       if (v && !/^[:\-–—_]+$/.test(v)) return v;
     }
@@ -213,8 +275,11 @@ function lookupContactPhoneByName(name, contacts = {}) {
 
 function parseNumberToken(tok) {
   // Strip thousands commas AND OCR-misread thousands dots (e.g. 1.507.500 or 1.800 or 47.000)
+  // Only strip a dot if it's followed by exactly 3 digits (thousands separator pattern)
+  // and NOT if it's a decimal point (followed by 1-2 digits)
   const cleaned = String(tok || '')
     .replace(/,/g, '')
+    // Strip dot-thousands: "1.507.500" -> "1507500" but keep "1.507" as "1.507" (decimal)
     .replace(/\.(?=\d{3}(?:\D|$))/g, '')
     .trim();
   if (!cleaned) return NaN;
@@ -229,13 +294,13 @@ function extractQtyFromRowText(afterCode, price) {
 
   let detectedQty = 0;
 
-  // 1. Clean multiple of unitPrice at end of row (e.g., 1600000 1 1600000 or 245000 245000)
+  // 1. Clean multiple of unitPrice at end of row
   const lastNum = nums[nums.length - 1];
   if (price > 0 && nums.length >= 2 && lastNum >= price && lastNum % price === 0) {
     return lastNum / price;
   }
 
-  // 2. Explicit Qty column right before Amount at end of row (e.g., [200000, 2, 800000] or [2974930, 1, 2974980])
+  // 2. Explicit Qty column right before Amount at end of row
   if (nums.length >= 2 && price >= 1000) {
     const prevNum = nums[nums.length - 2];
     if (prevNum > 0 && prevNum <= 500 && lastNum >= price * 0.5) {
@@ -243,6 +308,7 @@ function extractQtyFromRowText(afterCode, price) {
     }
   }
 
+  // 3. Price index: find price in nums, use adjacent values
   const priceIdx = price > 0 ? nums.findIndex((n) => Math.abs(n - price) < 1) : -1;
   if (priceIdx > 0 && nums[priceIdx - 1] > 0 && nums[priceIdx - 1] <= 5000) {
     detectedQty = nums[priceIdx - 1];
@@ -262,13 +328,10 @@ function extractQtyFromRowText(afterCode, price) {
     price >= 1000 &&
     !String(Math.round(price)).endsWith(String(Math.round(nums[0])))
   ) {
-    // Handles OCR reading code + qty only (e.g. "BA-300000-C-00-ZZ-ZZ-200 1"), avoiding truncated price suffixes like 500 from 11500
     detectedQty = nums[0];
   } else if (nums.length >= 2 && nums[0] > 0 && nums[0] <= 500 && price >= 1000 && Math.abs(lastNum - nums[0] * price) <= price * 0.25) {
-    // Handles OCR reading qty + slightly garbled amount (e.g. "1 4,300" or "1 2,974,980")
     detectedQty = nums[0];
   } else if (price >= 1000 && lastNum >= price * 0.8 && nums.length >= 2) {
-    // Handles OCR slightly misreading unitPrice or amount (e.g. 2974930 1 2974980 or 3100000 3100000)
     const ratio = lastNum / price;
     const nearest = Math.round(ratio);
     if (nearest >= 1 && Math.abs(ratio - nearest) <= 0.15) {
@@ -290,7 +353,7 @@ function parseBoqLineItemsFromText(text) {
     if (it.autoLabour) continue;
     const code = it.itemCode;
     if (!code) continue;
-    const suffix = code.slice(-3); // e.g. '197', '200', '202'
+    const suffix = code.slice(-3);
     const ocrCodeRe = new RegExp(
       `(?:BA|EA|8A)[-.:\\s]*[23S8]00000[-.:\\s]*[CG0O][-.:\\s]*00[-.:\\s]*[Z27]{1,3}[-.:\\s]*[Z27]{1,3}[-.:\\s]*${suffix}\\b`,
       'i'
@@ -327,7 +390,7 @@ function parseBoqLineItemsFromText(text) {
 }
 
 async function extractBoqMetadataAndItems(pdfPath, baseMeta = {}, contacts = {}) {
-  const text = await extractBoqPdfText(pdfPath);
+  const { text, bpSignatureDataUrl } = await extractBoqPdfTextAndBpSign(pdfPath);
 
   const siteIdMatch = text.match(/\b(UG-\d{4,})\b/i);
   const siteId = baseMeta.siteId && baseMeta.siteId !== 'Unknown'
@@ -411,7 +474,8 @@ async function extractBoqMetadataAndItems(pdfPath, baseMeta = {}, contacts = {})
     bpRepName,
     bpRepPhone,
     items,
-    totals
+    totals,
+    bpSignatureDataUrl: bpSignatureDataUrl || null
   };
 }
 
