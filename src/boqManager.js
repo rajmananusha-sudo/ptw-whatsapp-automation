@@ -222,6 +222,38 @@ class BoqManager {
     return { ok: true, created: Boolean(rec), record: rec };
   }
 
+  async reextractPendingBoq(boqId) {
+    const rec = this.store.getBoqRecord(boqId);
+    if (!rec) throw new Error('BOQ not found');
+    await this.ensureLocalAssets(rec);
+    const srcPath =
+      rec.originalLocalPath && fs.existsSync(rec.originalLocalPath)
+        ? rec.originalLocalPath
+        : rec.workingPdfPath;
+    if (!srcPath || !fs.existsSync(srcPath)) throw new Error('Original BOQ PDF missing');
+
+    const extracted = await extractBoqMetadataAndItems(
+      srcPath,
+      { country: rec.country, siteId: rec.siteId, siteName: rec.siteName, fileName: rec.fileName },
+      this.store.getContacts()
+    );
+    rec.bpRepName = extracted.bpRepName || rec.bpRepName;
+    rec.bpRepPhone = extracted.bpRepPhone || rec.bpRepPhone;
+    rec.qeName = extracted.qeName || rec.qeName;
+    rec.qePhone = extracted.qePhone || rec.qePhone;
+    rec.deName = extracted.deName || rec.deName;
+    rec.dePhone = extracted.dePhone || rec.dePhone;
+    rec.items = extracted.items;
+    rec.totals = extracted.totals;
+    if (rec.stage3) {
+      rec.stage3.recipientName = rec.bpRepName || rec.buildPartner || rec.stage3.recipientName;
+      rec.stage3.recipientPhone = rec.bpRepPhone || rec.stage3.recipientPhone;
+    }
+    this.store.saveBoqRecord(rec);
+    await this.refreshBoqExcel();
+    return rec;
+  }
+
   async dispatchBoqStageNotification(record, stage) {
     if (stage === 1) {
       const phone = normalizeUgandaPhone(record.qePhone);
@@ -345,6 +377,10 @@ class BoqManager {
     record.totals = recalc.totals;
 
     const nowIso = new Date().toISOString();
+    const rawSig = String(payload.signatureDataUrl || payload.signature || '').trim();
+    const signatureDataUrl = /^data:image\/(?:png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawSig)
+      ? rawSig
+      : null;
 
     if (stage === 1) {
       record.stage1 = {
@@ -354,6 +390,7 @@ class BoqManager {
         actorName,
         actorPhone: actorPhone || record.qePhone,
         remarks: overallRemarks,
+        signatureDataUrl: signatureDataUrl || record.stage1?.signatureDataUrl || null,
         timestamp: nowIso
       };
       const stage2Token = this.store.createBoqToken(record.id, 2);
@@ -383,6 +420,7 @@ class BoqManager {
       actorName,
       actorPhone: actorPhone || record.dePhone,
       remarks: overallRemarks,
+      signatureDataUrl: signatureDataUrl || record.stage2?.signatureDataUrl || null,
       timestamp: nowIso
     };
     const stage3Token = this.store.createBoqToken(record.id, 3);

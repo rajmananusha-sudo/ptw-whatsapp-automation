@@ -169,6 +169,22 @@
         <label style="font-size:11px;color:var(--muted);font-weight:700;">Overall Validation Remarks</label>
         <textarea id="overallRemarks" rows="2" placeholder="Optional overall remarks..."></textarea>
       </div>
+      <div style="margin-bottom:14px;padding:12px;border:1px dashed var(--border);border-radius:10px;background:var(--card2);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div>
+            <div style="font-size:12px;font-weight:700;color:#f8fafc;">✍️ Upload Signature (as in Original Checksheet)</div>
+            <div style="font-size:11px;color:var(--muted);">Upload photo/scan of your signature to embed on the Final Approved BOQ PDF</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input type="file" id="sigFile" accept="image/*" style="display:none;" onchange="handleSigUpload(event)" />
+            <button type="button" class="btn btn-slate" onclick="document.getElementById('sigFile').click()">📎 Upload Sign</button>
+            <button type="button" id="btnClearSig" class="btn btn-slate" style="display:none;" onclick="clearSigUpload()">✕ Clear</button>
+          </div>
+        </div>
+        <div id="sigPreviewWrap" style="display:none;margin-top:10px;background:#fff;border-radius:8px;padding:8px;max-width:280px;">
+          <img id="sigPreviewImg" alt="Uploaded signature" style="max-width:100%;max-height:90px;display:block;object-fit:contain;" />
+        </div>
+      </div>
       <button id="submitBtn" class="btn btn-green" onclick="submitBoq()">✅ Submit Validation</button>
       <div id="submitMsg" style="margin-top:10px;font-size:12.5px;"></div>
     </div>
@@ -178,6 +194,41 @@
     const token = location.pathname.split('/').pop();
     let portalData = null;
     let itemsState = [];
+    let uploadedSignatureDataUrl = '';
+
+    function handleSigUpload(evt) {
+      const file = evt.target.files && evt.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 420;
+          const maxH = 160;
+          const scale = Math.min(1, maxW / img.width, maxH / img.height);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          uploadedSignatureDataUrl = canvas.toDataURL('image/png');
+          document.getElementById('sigPreviewImg').src = uploadedSignatureDataUrl;
+          document.getElementById('sigPreviewWrap').style.display = 'block';
+          document.getElementById('btnClearSig').style.display = 'inline-flex';
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function clearSigUpload() {
+      uploadedSignatureDataUrl = '';
+      document.getElementById('sigFile').value = '';
+      document.getElementById('sigPreviewWrap').style.display = 'none';
+      document.getElementById('btnClearSig').style.display = 'none';
+    }
 
     function fmtUgx(n) {
       return Math.round(Number(n || 0)).toLocaleString('en-US');
@@ -307,8 +358,13 @@
 
       const rows = [];
       itemsState.forEach((it, idx) => {
-        const hasVal = it.autoLabour || it.submittedQty > 0 || it.qeQty > 0 || it.deQty > 0 || it.qeRemark || it.deRemark;
-        if (!showAll && !hasVal) return;
+        const isFilled = it.submittedQty > 0 || it.qeQty > 0 || it.deQty > 0 || Boolean(it.qeRemark) || Boolean(it.deRemark);
+        const visibleInStage =
+          it.autoLabour ||
+          (stg === 1
+            ? (String(it.validateBy || 'QE').toUpperCase() === 'QE' && isFilled)
+            : isFilled);
+        if (!showAll && !visibleInStage) return;
 
         const prevQty = stg === 1 ? Number(it.submittedQty || 0) : Number(it.qeQty ?? it.submittedQty ?? 0);
         const curQty = stg === 1 ? Number(it.qeQty ?? it.submittedQty ?? 0) : Number(it.deQty ?? it.qeQty ?? 0);
@@ -369,6 +425,7 @@
           actorName: document.getElementById('actorName').value,
           actorPhone: document.getElementById('actorPhone').value,
           remarks: document.getElementById('overallRemarks').value,
+          signatureDataUrl: uploadedSignatureDataUrl || null,
           items: itemsPayload
         })
       });

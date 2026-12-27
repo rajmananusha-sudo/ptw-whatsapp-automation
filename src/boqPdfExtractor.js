@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const pdfParse = require('pdf-parse');
+const sharp = require('sharp');
 const { PDFDocument, PDFName, PDFRawStream } = require('pdf-lib');
 const { createWorker } = require('tesseract.js');
 const {
@@ -18,8 +19,9 @@ async function getBoqOcrWorker() {
   return boqOcrWorker;
 }
 
-async function extractEmbeddedJpegsFromPdf(buf, maxImages = 5) {
+async function extractEmbeddedJpegsFromPdf(buf, maxImages = 8) {
   const imgs = [];
+  const seen = new Set();
   const doc = await PDFDocument.load(buf, { ignoreEncryption: true });
   for (const page of doc.getPages()) {
     const res = page.node.Resources();
@@ -27,6 +29,9 @@ async function extractEmbeddedJpegsFromPdf(buf, maxImages = 5) {
     const xObj = res.lookup(PDFName.of('XObject'));
     if (!xObj || typeof xObj.entries !== 'function') continue;
     for (const [, ref] of xObj.entries()) {
+      const key = ref.toString();
+      if (seen.has(key)) continue;
+      seen.add(key);
       const obj = doc.context.lookup(ref);
       if (!(obj instanceof PDFRawStream)) continue;
       const subtype = obj.dict.lookup(PDFName.of('Subtype'));
@@ -38,6 +43,53 @@ async function extractEmbeddedJpegsFromPdf(buf, maxImages = 5) {
     }
   }
   return imgs;
+}
+
+async function preprocessImageForOcr(rawImgBuf) {
+  try {
+    const meta = await sharp(rawImgBuf).metadata();
+    if (!meta.width || meta.width < 10) return rawImgBuf;
+    const targetW = Math.min(3200, Math.max(meta.width, Math.round(meta.width * 2.5)));
+    return await sharp(rawImgBuf)
+      .resize({ width: targetW })
+      .grayscale()
+      .normalize()
+      .sharpen()
+      .png()
+      .toBuffer();
+  } catch {
+    return rawImgBuf;
+  }
+}
+
+async function buildPageBreakOverlapStrip(imgTopBuf, imgBottomBuf) {
+  try {
+    const [m1, m2] = await Promise.all([sharp(imgTopBuf).metadata(), sharp(imgBottomBuf).metadata()]);
+    if (!m1.width || !m1.height || !m2.width || !m2.height) return null;
+    const stripH1 = Math.min(140, m1.height);
+    const stripH2 = Math.min(140, m2.height);
+    const w = Math.min(m1.width, m2.width);
+    const [s1, s2] = await Promise.all([
+      sharp(imgTopBuf).extract({ left: 0, top: m1.height - stripH1, width: w, height: stripH1 }).toBuffer(),
+      sharp(imgBottomBuf).extract({ left: 0, top: 0, width: w, height: stripH2 }).toBuffer()
+    ]);
+    const combined = await sharp({
+      create: { width: w, height: stripH1 + stripH2, channels: 3, background: { r: 255, g: 255, b: 255 } }
+    })
+      .composite([
+        { input: s1, top: 0, left: 0 },
+        { input: s2, top: stripH1, left: 0 }
+      ])
+      .resize({ width: Math.min(3200, Math.round(w * 2.5)) })
+      .grayscale()
+      .normalize()
+      .sharpen()
+      .png()
+      .toBuffer();
+    return combined;
+  } catch {
+    return null;
+  }
 }
 
 async function extractTextViaPdfLib(buf) {
@@ -102,15 +154,23 @@ async function extractBoqPdfText(pdfPath) {
   }
   if (libText.length > text.length) text = libText;
 
-  // Image-based PDF fallback: OCR embedded page images
+  // Image-based PDF fallback: OCR embedded page images (upscaled + overlap strip across page breaks)
   try {
-    const imgs = await extractEmbeddedJpegsFromPdf(buf, 5);
+    const imgs = await extractEmbeddedJpegsFromPdf(buf, 8);
     if (imgs.length) {
       const worker = await getBoqOcrWorker();
       const chunks = [];
-      for (const img of imgs) {
-        const res = await worker.recognize(img);
+      for (let i = 0; i < imgs.length; i++) {
+        const pre = await preprocessImageForOcr(imgs[i]);
+        const res = await worker.recognize(pre);
         if (res?.data?.text) chunks.push(res.data.text);
+        if (i + 1 < imgs.length) {
+          const overlap = await buildPageBreakOverlapStrip(imgs[i], imgs[i + 1]);
+          if (overlap) {
+            const ovRes = await worker.recognize(overlap);
+            if (ovRes?.data?.text) chunks.push(ovRes.data.text);
+          }
+        }
       }
       const ocrText = chunks.join('\n').trim();
       if (ocrText.length > text.length) return ocrText;
@@ -155,6 +215,55 @@ function parseNumberToken(tok) {
   return Number.isFinite(n) ? n : NaN;
 }
 
+function extractQtyFromRowText(afterCode, price) {
+  const numTokens = afterCode.match(/\b\d{1,3}(?:,\d{3})*(?:\.\d+)?\b|\b\d+(?:\.\d+)?\b/g) || [];
+  const nums = numTokens.map(parseNumberToken).filter((n) => Number.isFinite(n) && n >= 0);
+  if (nums.length === 0) return 0;
+
+  let detectedQty = 0;
+
+  // 1. Clean multiple of unitPrice at end of row (e.g., 1600000 1 1600000 or 245000 245000)
+  const lastNum = nums[nums.length - 1];
+  if (price > 0 && nums.length >= 2 && lastNum >= price && lastNum % price === 0) {
+    return lastNum / price;
+  }
+
+  const priceIdx = price > 0 ? nums.findIndex((n) => Math.abs(n - price) < 1) : -1;
+  if (priceIdx > 0 && nums[priceIdx - 1] > 0 && nums[priceIdx - 1] <= 5000) {
+    detectedQty = nums[priceIdx - 1];
+  } else if (priceIdx >= 0 && nums[priceIdx + 1] !== undefined && nums[priceIdx + 1] > 0) {
+    const candidate = nums[priceIdx + 1];
+    if (price > 0 && candidate >= price && candidate % price === 0) {
+      detectedQty = candidate / price;
+    } else if (price > 0 && candidate >= price * 0.05 && nums.length === priceIdx + 2) {
+      detectedQty = Math.max(1, Math.round(candidate / price));
+    } else if (candidate <= 5000) {
+      detectedQty = candidate;
+    }
+  } else if (
+    nums.length === 1 &&
+    nums[0] > 0 &&
+    nums[0] <= 200 &&
+    price >= 1000 &&
+    !String(Math.round(price)).endsWith(String(Math.round(nums[0])))
+  ) {
+    // Handles OCR reading code + qty only (e.g. "BA-300000-C-00-ZZ-ZZ-200 1"), avoiding truncated price suffixes like 500 from 11500
+    detectedQty = nums[0];
+  } else if (nums.length >= 2 && nums[0] > 0 && nums[0] <= 500 && price >= 1000 && Math.abs(lastNum - nums[0] * price) <= price * 0.25) {
+    // Handles OCR reading qty + slightly garbled amount (e.g. "1 4,300" or "1 2,974,980")
+    detectedQty = nums[0];
+  } else if (price >= 1000 && lastNum >= price * 0.8 && nums.length >= 2) {
+    // Handles OCR slightly misreading unitPrice or amount (e.g. 2974930 1 2974980 or 3100000 3100000)
+    const ratio = lastNum / price;
+    const nearest = Math.round(ratio);
+    if (nearest >= 1 && Math.abs(ratio - nearest) <= 0.15) {
+      detectedQty = nearest;
+    }
+  }
+
+  return detectedQty;
+}
+
 function parseBoqLineItemsFromText(text) {
   const items = createInitialBoqItems();
   const lines = String(text || '')
@@ -168,50 +277,34 @@ function parseBoqLineItemsFromText(text) {
     if (!code) continue;
     const suffix = code.slice(-3); // e.g. '197', '200', '202'
     const ocrCodeRe = new RegExp(
-      `(?:BA|EA)[-.:\\s]*[3S8]00000[-.:\\s]*[CG0O][-.:\\s]*00[-.:\\s]*[Z2]{2}[-.:\\s]*[Z2]{2}[-.:\\s]*${suffix}\\b`,
+      `(?:BA|EA|8A)[-.:\\s]*[3S8]00000[-.:\\s]*[CG0O][-.:\\s]*00[-.:\\s]*[Z27]{1,3}[-.:\\s]*[Z27]{1,3}[-.:\\s]*${suffix}\\b`,
       'i'
     );
-    const idx = lines.findIndex((l) => l.toUpperCase().includes(code.toUpperCase()) || ocrCodeRe.test(l));
-    if (idx === -1) continue;
 
-    // Look at the matched line only (or next line if no numbers on matched line) for numbers
-    const lineMatch = lines[idx].match(ocrCodeRe) || lines[idx].match(new RegExp(code, 'i'));
-    const afterCode = lineMatch
-      ? lines[idx].slice(lines[idx].indexOf(lineMatch[0]) + lineMatch[0].length)
-      : lines[idx];
-    const numTokens = afterCode.match(/\b\d{1,3}(?:,\d{3})*(?:\.\d+)?\b|\b\d+(?:\.\d+)?\b/g) || [];
-    const nums = numTokens.map(parseNumberToken).filter((n) => Number.isFinite(n) && n >= 0);
-
-    if (nums.length > 0) {
-      const price = it.unitPrice;
-      let detectedQty = 0;
-
-      // Look for amount at end of row that is a clean multiple of unitPrice (handles OCR reading '1' as 'T')
-      const lastNum = nums[nums.length - 1];
-      if (price > 0 && nums.length >= 2 && lastNum >= price && lastNum % price === 0) {
-        detectedQty = lastNum / price;
-      } else {
-        const priceIdx = price > 0 ? nums.findIndex((n) => Math.abs(n - price) < 1) : -1;
-        if (priceIdx > 0 && nums[priceIdx - 1] > 0 && nums[priceIdx - 1] <= 5000) {
-          detectedQty = nums[priceIdx - 1];
-        } else if (priceIdx >= 0 && nums[priceIdx + 1] !== undefined && nums[priceIdx + 1] > 0) {
-          const candidate = nums[priceIdx + 1];
-          if (price > 0 && candidate >= price && candidate % price === 0) {
-            detectedQty = candidate / price;
-          } else if (price > 0 && candidate >= price * 0.05 && nums.length === priceIdx + 2) {
-            // Single number after unitPrice that looks like an OCR-truncated amount (e.g. 24500 for 245000)
-            detectedQty = Math.max(1, Math.round(candidate / price));
-          } else if (candidate <= 5000) {
-            detectedQty = candidate;
-          }
-        }
+    const matchingIndices = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].toUpperCase().includes(code.toUpperCase()) || ocrCodeRe.test(lines[i])) {
+        matchingIndices.push(i);
       }
+    }
 
-      if (detectedQty > 0) {
-        it.submittedQty = detectedQty;
-        it.qeQty = detectedQty;
-        it.deQty = detectedQty;
+    let detectedQty = 0;
+    for (const idx of matchingIndices) {
+      const lineMatch = lines[idx].match(ocrCodeRe) || lines[idx].match(new RegExp(code, 'i'));
+      const afterCode = lineMatch
+        ? lines[idx].slice(lines[idx].indexOf(lineMatch[0]) + lineMatch[0].length)
+        : lines[idx];
+      const q = extractQtyFromRowText(afterCode, it.unitPrice);
+      if (q > 0) {
+        detectedQty = q;
+        break;
       }
+    }
+
+    if (detectedQty > 0) {
+      it.submittedQty = detectedQty;
+      it.qeQty = detectedQty;
+      it.deQty = detectedQty;
     }
   }
 
@@ -265,10 +358,12 @@ async function extractBoqMetadataAndItems(pdfPath, baseMeta = {}, contacts = {})
   ]);
 
   const bpRepName = matchLabelValue(text, [
-    /(?:Build\s*Partner\s*(?:Rep(?:resentative)?|Supervisor|Engineer)\s*Name|Partner\s*Rep(?:resentative)?\s*Name|Site\s*Supervisor\s*Name)\s*[:\-]\s*([^\n\r]+)/i
-  ]);
+    /(?:Build\s*Partner\s*(?:Rep(?:resentative)?|Supervisor|Engineer)\s*Name|Partner\s*Rep(?:resentative)?\s*Name|Site\s*Supervisor\s*Name|Representative\s*Name)\s*[:\-]\s*([^\n\r]+)/i
+  ]).replace(/["”'’]+$/g, '').trim();
 
   const bpRepPhoneRaw = matchLabelValue(text, [
+    /Sign\s*of\s*Build\s*Partner[\s\S]{0,160}?Mobile\s*Number\s*[:\-]\s*([+\d\s\-()]{7,20})/i,
+    /Representative\s*Name[\s\S]{0,100}?Mobile\s*(?:Number)?\s*[:\-]\s*([+\d\s\-()]{7,20})/i,
     /(?:Build\s*Partner\s*(?:Rep(?:resentative)?|Supervisor)?\s*(?:Mobile|Contact|Phone)(?:\s*Number)?|Partner\s*Rep(?:resentative)?\s*(?:Mobile|Phone)|Representative\s*(?:Mobile|Phone)|Site\s*Supervisor\s*Contact(?:\s*Number)?)\s*[:\-]\s*([+\d\s\-()]{7,20})/i
   ]);
 

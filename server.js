@@ -727,6 +727,15 @@ app.post('/api/boq/:id/resend', async (req, res) => {
   res.json({ ok: true, stage, result });
 });
 
+app.post('/api/boq/:id/reextract', async (req, res) => {
+  try {
+    const rec = await boqManager.reextractPendingBoq(req.params.id);
+    res.json({ ok: true, record: summarizeBoqRecord(rec, true) });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
 app.get('/api/boq/token/:token', async (req, res) => {
   const resolved = store.resolveBoqToken(req.params.token);
   if (!resolved) return res.status(404).json({ error: 'Invalid or expired BOQ link.' });

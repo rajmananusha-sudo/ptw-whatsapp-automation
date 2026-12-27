@@ -187,8 +187,8 @@ async function rebuildBoqPdfWithApproval(record) {
     y -= rowH;
   }
 
-  // Stage Remarks Footer
-  if (y < 90) {
+  // Stage Remarks & Signatures Footer
+  if (y < 145) {
     page = pdfDoc.addPage([pageW, pageH]);
     y = pageH - 40;
   }
@@ -208,6 +208,48 @@ async function rebuildBoqPdfWithApproval(record) {
     font: bold,
     color: rgb(0.1, 0.35, 0.18)
   });
+  y -= 18;
+
+  const sigBoxW = (pageW - margin * 2 - 14) / 2;
+  const sigBoxH = 68;
+  const sigStages = [
+    { label: `QE Sign: ${truncateText(record.stage1?.actorName || record.qeName || '-', 28)}`, dataUrl: record.stage1?.signatureDataUrl, x: margin },
+    { label: `DE Sign: ${truncateText(record.stage2?.actorName || record.deName || '-', 28)}`, dataUrl: record.stage2?.signatureDataUrl, x: margin + sigBoxW + 14 }
+  ];
+  for (const s of sigStages) {
+    page.drawRectangle({
+      x: s.x,
+      y: y - sigBoxH,
+      width: sigBoxW,
+      height: sigBoxH,
+      color: rgb(0.98, 0.99, 1),
+      borderColor: rgb(0.78, 0.83, 0.9),
+      borderWidth: 0.75
+    });
+    page.drawText(s.label, {
+      x: s.x + 6,
+      y: y - 12,
+      size: 7.5,
+      font: bold,
+      color: rgb(0.15, 0.2, 0.3)
+    });
+    if (s.dataUrl && s.dataUrl.includes('base64,')) {
+      try {
+        const b64 = s.dataUrl.split('base64,')[1];
+        const imgBytes = Buffer.from(b64, 'base64');
+        const embedded = s.dataUrl.startsWith('data:image/jpeg') || s.dataUrl.startsWith('data:image/jpg')
+          ? await pdfDoc.embedJpg(imgBytes)
+          : await pdfDoc.embedPng(imgBytes);
+        const dims = embedded.scaleToFit(sigBoxW - 14, sigBoxH - 22);
+        page.drawImage(embedded, {
+          x: s.x + 7,
+          y: y - sigBoxH + 6,
+          width: dims.width,
+          height: dims.height
+        });
+      } catch {}
+    }
+  }
 
   const pdfBytes = await pdfDoc.save();
   fs.writeFileSync(record.workingPdfPath, pdfBytes);
