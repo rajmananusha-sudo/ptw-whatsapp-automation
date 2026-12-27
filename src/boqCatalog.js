@@ -54,7 +54,7 @@ function classifyBoqFile(filePath) {
   if (!base.endsWith('.pdf')) return null;
   if (base.startsWith('~$') || base.includes('.tmp')) return null;
   if (!base.startsWith('ug-')) return null;
-  if (base.includes('grid boq') || /\bboq\b/.test(base)) {
+  if (base.includes('grid boq') || base.includes('grid_boq') || /(?:^|[^a-z])boq(?:[^a-z]|$)/.test(base)) {
     const stage = extractBoqStage(base);
     return `${stage} BOQ`;
   }

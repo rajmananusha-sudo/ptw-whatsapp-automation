@@ -18,7 +18,11 @@ function isEligibleUgBoqName(fileName) {
   const lower = String(fileName || '').toLowerCase();
   if (!lower.endsWith('.pdf')) return false;
   if (!lower.startsWith('ug-')) return false;
-  return lower.indexOf('grid boq') !== -1 || /\bboq\b/.test(lower);
+  return (
+    /(?:^|[^a-z])boq(?:[^a-z]|$)/.test(lower) ||
+    lower.indexOf('grid boq') !== -1 ||
+    lower.indexOf('grid_boq') !== -1
+  );
 }
 
 function isEligibleUgPtwName(fileName) {
@@ -128,6 +132,27 @@ function baselineExistingPtwFiles() {
   Logger.log('Baselined ' + list.length + ' UG- PTW PDFs.');
 }
 
+function resetBoqSeenIds() {
+  const root = getRootFolder();
+  const list = [];
+  collectUgPtwFiles(root, 'Uganda', '', list);
+  const seen = getSeenMap();
+  let cleared = 0;
+  list.forEach(function (item) {
+    const name = item.file.getName();
+    if (isEligibleUgBoqName(name)) {
+      const id = item.file.getId();
+      if (seen[id]) {
+        delete seen[id];
+        cleared++;
+      }
+      Logger.log('BOQ in Drive: ' + name + ' | id=' + id + ' | updated=' + item.file.getLastUpdated().toISOString());
+    }
+  });
+  saveSeenMap(seen);
+  Logger.log('Cleared ' + cleared + ' BOQ seen entries.');
+}
+
 function scanNewUgPtwPdfs() {
   // Keep Render Free instance awake cleanly with ultra-light /healthz ping
   try {
@@ -139,11 +164,13 @@ function scanNewUgPtwPdfs() {
   collectUgPtwFiles(root, 'Uganda', '', list);
   const seen = getSeenMap();
   let sent = 0;
+  let boqFound = 0;
 
   list.forEach(function (item) {
     const id = item.file.getId();
     const updatedAt = item.file.getLastUpdated().getTime();
     const isBoq = isEligibleUgBoqName(item.file.getName());
+    if (isBoq) boqFound++;
     if (seen[id] && (!isBoq || seen[id] >= updatedAt)) return;
 
     const blob = item.file.getBlob();
@@ -166,12 +193,14 @@ function scanNewUgPtwPdfs() {
     if (resp.getResponseCode() >= 200 && resp.getResponseCode() < 300) {
       seen[id] = updatedAt;
       sent++;
+      Logger.log('Sent to Render: ' + item.file.getName() + ' -> ' + resp.getContentText());
     } else {
       Logger.log('Failed intake for ' + item.file.getName() + ': ' + resp.getContentText());
     }
   });
 
   if (sent > 0) saveSeenMap(seen);
+  Logger.log('Scan done. Total eligible=' + list.length + ', BOQ=' + boqFound + ', sent=' + sent);
 }
 
 function jsonOut(obj) {

@@ -479,15 +479,22 @@ app.post('/api/cloud/drive-intake', async (req, res) => {
 
     const pdfBuffer = Buffer.from(pdfBase64, 'base64');
     if (classifyBoqFile(fileName)) {
-      const boqResult = await boqManager.handleCloudBoqIntake({
-        driveFileId,
-        fileName,
-        country,
-        siteId,
-        siteName,
-        pdfBuffer
+      // Acknowledge immediately so Google Apps Script never hits its 60s UrlFetch timeout during OCR
+      setImmediate(() => {
+        boqManager
+          .handleCloudBoqIntake({
+            driveFileId,
+            fileName,
+            country,
+            siteId,
+            siteName,
+            pdfBuffer
+          })
+          .catch((err) => {
+            store.addLog('error', `Async BOQ intake failed for ${fileName}: ${err.message}`);
+          });
       });
-      return res.json({ ok: true, kind: 'BOQ', ...boqResult });
+      return res.json({ ok: true, kind: 'BOQ', queued: true, fileName });
     }
 
     const result = await workflow.handleCloudIntake({
