@@ -11,8 +11,8 @@ android {
         applicationId = "com.ptw.automation"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     buildFeatures {
@@ -24,14 +24,14 @@ android {
         create("admin") {
             dimension = "role"
             applicationId = "com.ptw.automation.admin"
-            resValue("string", "app_name", "Indus Africa PTW Admin")
+            resValue("string", "app_name", "IMAPP Africa Admin")
             buildConfigField("String", "DEFAULT_URL", "\"https://indus-africa-ptw.raj-man-anusha.workers.dev/\"")
             buildConfigField("boolean", "FIELD_LOCKED", "false")
         }
         create("field") {
             dimension = "role"
             applicationId = "com.ptw.automation.field"
-            resValue("string", "app_name", "Indus Africa PTW")
+            resValue("string", "app_name", "IMAPP Africa")
             buildConfigField("String", "DEFAULT_URL", "\"https://indus-africa-ptw.raj-man-anusha.workers.dev/field\"")
             buildConfigField("boolean", "FIELD_LOCKED", "true")
         }
