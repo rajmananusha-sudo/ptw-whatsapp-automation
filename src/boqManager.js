@@ -203,7 +203,14 @@ class BoqManager {
       (r) => (driveFileId && r.driveFileId === driveFileId) || r.fileName === safeName
     );
     if (existing) {
-      return { ok: true, skipped: true, reason: 'Duplicate BOQ checksheet', record: existing };
+      // If previous attempt had no QE phone (e.g. blank fields), allow re-intake to replace & route
+      if (existing.overallStatus === 'PENDING_QE' && !existing.qePhone) {
+        delete this.store.state.boqRecords[existing.id];
+        if (existing.stage1?.token) delete this.store.state.boqTokens[existing.stage1.token];
+        this.store.save();
+      } else {
+        return { ok: true, skipped: true, reason: 'Duplicate BOQ checksheet', record: existing };
+      }
     }
 
     const rec = await this.handleDetectedBoqFile(intakePath, true, {
