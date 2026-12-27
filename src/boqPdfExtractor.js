@@ -124,7 +124,9 @@ function matchLabelValue(text, patterns) {
   for (const re of patterns) {
     const m = text.match(re);
     if (m && m[1]) {
-      const v = m[1].replace(/\s+/g, ' ').trim();
+      let v = m[1].replace(/\s+/g, ' ').trim();
+      // Strip trailing next-field leak like "- QE Name: -"
+      v = v.replace(/\s+(?:QE|DE|Build|Grid|Country|Report|Site)\s+[A-Za-z]+:.*$/i, '').trim();
       if (v && !/^[:\-–—_]+$/.test(v)) return v;
     }
   }
@@ -164,12 +166,19 @@ function parseBoqLineItemsFromText(text) {
     if (it.autoLabour) continue;
     const code = it.itemCode;
     if (!code) continue;
-    const idx = lines.findIndex((l) => l.toUpperCase().includes(code.toUpperCase()));
+    const suffix = code.slice(-3); // e.g. '197', '200', '202'
+    const ocrCodeRe = new RegExp(
+      `(?:BA|EA)[-.:\\s]*[3S8]00000[-.:\\s]*[CG0O][-.:\\s]*00[-.:\\s]*[Z2]{2}[-.:\\s]*[Z2]{2}[-.:\\s]*${suffix}\\b`,
+      'i'
+    );
+    const idx = lines.findIndex((l) => l.toUpperCase().includes(code.toUpperCase()) || ocrCodeRe.test(l));
     if (idx === -1) continue;
 
-    // Look at the matched line and next 2 lines for numbers (Qty, Unit Price, Amount)
-    const windowText = lines.slice(idx, idx + 3).join(' ');
-    const afterCode = windowText.slice(windowText.toUpperCase().indexOf(code.toUpperCase()) + code.length);
+    // Look at the matched line only (or next line if no numbers on matched line) for numbers
+    const lineMatch = lines[idx].match(ocrCodeRe) || lines[idx].match(new RegExp(code, 'i'));
+    const afterCode = lineMatch
+      ? lines[idx].slice(lines[idx].indexOf(lineMatch[0]) + lineMatch[0].length)
+      : lines[idx];
     const numTokens = afterCode.match(/\b\d{1,3}(?:,\d{3})*(?:\.\d+)?\b|\b\d+(?:\.\d+)?\b/g) || [];
     const nums = numTokens.map(parseNumberToken).filter((n) => Number.isFinite(n) && n >= 0);
 
@@ -177,23 +186,25 @@ function parseBoqLineItemsFromText(text) {
       const price = it.unitPrice;
       let detectedQty = 0;
 
-      // Heuristic: if unitPrice appears in nums, the qty is usually right before or after it,
-      // or amount/unitPrice gives qty.
-      const priceIdx = price > 0 ? nums.findIndex((n) => Math.abs(n - price) < 1) : -1;
-      if (priceIdx > 0 && nums[priceIdx - 1] > 0 && nums[priceIdx - 1] <= 100000) {
-        detectedQty = nums[priceIdx - 1];
-      } else if (priceIdx >= 0 && nums[priceIdx + 1] !== undefined && nums[priceIdx + 1] > 0) {
-        // Could be amount or qty
-        const candidate = nums[priceIdx + 1];
-        if (price > 0 && candidate >= price && candidate % price === 0) {
-          detectedQty = candidate / price;
-        } else if (candidate <= 100000) {
-          detectedQty = candidate;
-        }
+      // Look for amount at end of row that is a clean multiple of unitPrice (handles OCR reading '1' as 'T')
+      const lastNum = nums[nums.length - 1];
+      if (price > 0 && nums.length >= 2 && lastNum >= price && lastNum % price === 0) {
+        detectedQty = lastNum / price;
       } else {
-        // Pick first reasonable quantity
-        const firstSmall = nums.find((n) => n > 0 && n <= 50000 && Math.abs(n - price) >= 1);
-        if (firstSmall !== undefined) detectedQty = firstSmall;
+        const priceIdx = price > 0 ? nums.findIndex((n) => Math.abs(n - price) < 1) : -1;
+        if (priceIdx > 0 && nums[priceIdx - 1] > 0 && nums[priceIdx - 1] <= 5000) {
+          detectedQty = nums[priceIdx - 1];
+        } else if (priceIdx >= 0 && nums[priceIdx + 1] !== undefined && nums[priceIdx + 1] > 0) {
+          const candidate = nums[priceIdx + 1];
+          if (price > 0 && candidate >= price && candidate % price === 0) {
+            detectedQty = candidate / price;
+          } else if (price > 0 && candidate >= price * 0.05 && nums.length === priceIdx + 2) {
+            // Single number after unitPrice that looks like an OCR-truncated amount (e.g. 24500 for 245000)
+            detectedQty = Math.max(1, Math.round(candidate / price));
+          } else if (candidate <= 5000) {
+            detectedQty = candidate;
+          }
+        }
       }
 
       if (detectedQty > 0) {
