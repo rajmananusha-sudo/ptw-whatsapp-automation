@@ -211,8 +211,8 @@
       reader.onload = (e) => {
         const img = new Image();
         img.onload = () => {
-          const maxW = 420;
-          const maxH = 160;
+          const maxW = 900;
+          const maxH = 900;
           const scale = Math.min(1, maxW / img.width, maxH / img.height);
           const canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.round(img.width * scale));

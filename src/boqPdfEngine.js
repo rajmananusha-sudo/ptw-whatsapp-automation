@@ -15,45 +15,39 @@ function safeText(str) {
 
 async function removeSignatureBackground(imgBuf) {
   try {
-    const { data, info } = await sharp(imgBuf)
+    const baseSharp = sharp(imgBuf)
       .rotate()
-      .resize({ width: 520, height: 260, fit: 'inside', withoutEnlargement: true })
-      .grayscale()
-      .normalize()
+      .resize({ width: 700, height: 700, fit: 'inside', withoutEnlargement: true })
+      .grayscale();
+
+    const { data: orig, info } = await baseSharp
+      .clone()
       .raw()
       .toBuffer({ resolveWithObject: true });
 
     const { width, height } = info;
-    if (!width || !height || !data.length) return imgBuf;
+    if (!width || !height || !orig.length) return imgBuf;
 
-    // Estimate paper background brightness using 75th percentile luminance
-    const hist = new Uint32Array(256);
-    for (let i = 0; i < data.length; i++) hist[data[i]]++;
-    const target = Math.floor(data.length * 0.75);
-    let cum = 0;
-    let p75 = 220;
-    for (let v = 0; v < 256; v++) {
-      cum += hist[v];
-      if (cum >= target) {
-        p75 = v;
-        break;
-      }
-    }
-    const cutoff = Math.min(220, Math.max(110, p75 - 22));
+    // Local illumination / paper-shadow estimate via wide Gaussian blur
+    const { data: bg } = await sharp(orig, { raw: { width, height, channels: 1 } })
+      .blur(18)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
 
+    // Local background subtraction: any pixel darker than surrounding paper by >= 16 is ink
     const rgba = Buffer.alloc(width * height * 4);
     let inkPixels = 0;
-    for (let i = 0; i < data.length; i++) {
-      const lum = data[i];
+    for (let i = 0; i < orig.length; i++) {
+      const diff = bg[i] - orig[i];
       const o = i * 4;
-      if (lum >= cutoff) {
+      if (diff < 16) {
         rgba[o] = 255;
         rgba[o + 1] = 255;
         rgba[o + 2] = 255;
         rgba[o + 3] = 0;
       } else {
-        const strength = Math.min(1, ((cutoff - lum) / Math.max(1, cutoff)) * 2.1);
-        const alpha = Math.max(40, Math.min(255, Math.round(strength * 255)));
+        const strength = Math.min(1, (diff - 12) / 55);
+        const alpha = Math.max(60, Math.min(255, Math.round(strength * 255)));
         rgba[o] = 15;
         rgba[o + 1] = 23;
         rgba[o + 2] = 42;
@@ -66,10 +60,11 @@ async function removeSignatureBackground(imgBuf) {
       return await sharp(imgBuf).png().toBuffer();
     }
 
-    let outSharp = sharp(rgba, { raw: { width, height, channels: 4 } });
     try {
-      const trimmed = await outSharp.trim({ threshold: 10 }).png().toBuffer();
-      return trimmed;
+      return await sharp(rgba, { raw: { width, height, channels: 4 } })
+        .trim({ threshold: 10 })
+        .png()
+        .toBuffer();
     } catch {
       return await sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
     }

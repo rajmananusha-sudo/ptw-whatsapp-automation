@@ -27,8 +27,8 @@ async function extractBpSignatureFromLastImage(lastImgBuf, lastOcrData) {
     const h = meta.height || 0;
     if (w < 200 || h < 200) return null;
 
-    let cropTop = Math.round(h * 0.82);
-    let cropBottom = h - 12;
+    let cropTop = Math.round(h * 0.84);
+    let cropBottom = h - 24;
 
     const lines = Array.isArray(lastOcrData?.lines) ? lastOcrData.lines : [];
     const preMeta = lastOcrData?._preWidth && lastOcrData?._preHeight
@@ -38,8 +38,8 @@ async function extractBpSignatureFromLastImage(lastImgBuf, lastOcrData) {
     const signLine = lines.find((l) => /Sign\s*of\s*Build\s*Partner/i.test(l.text || ''));
     if (signLine && signLine.bbox && preMeta) {
       const scaleY = h / preMeta.ph;
-      cropTop = Math.max(0, Math.round(signLine.bbox.y0 * scaleY) + 6);
-      cropBottom = Math.min(h - 10, cropTop + Math.round(h * 0.14));
+      cropTop = Math.max(0, Math.round(signLine.bbox.y0 * scaleY) + 18);
+      cropBottom = Math.min(h - 24, cropTop + Math.round(h * 0.12));
     }
 
     const cropLeft = Math.round(w * 0.52);

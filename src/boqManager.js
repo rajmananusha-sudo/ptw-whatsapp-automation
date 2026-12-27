@@ -466,6 +466,16 @@ class BoqManager {
     record.overallStatus = 'FINAL_APPROVED';
 
     await this.ensureLocalAssets(record);
+    if (!record.bpSignatureDataUrl && record.originalLocalPath && fs.existsSync(record.originalLocalPath)) {
+      try {
+        const ext = await extractBoqMetadataAndItems(
+          record.originalLocalPath,
+          { country: record.country, siteId: record.siteId, siteName: record.siteName, fileName: record.fileName },
+          this.store.getContacts()
+        );
+        if (ext.bpSignatureDataUrl) record.bpSignatureDataUrl = ext.bpSignatureDataUrl;
+      } catch {}
+    }
     const pdfBytes = await rebuildBoqPdfWithApproval(record);
 
     if (getCloudSyncUrl()) {
