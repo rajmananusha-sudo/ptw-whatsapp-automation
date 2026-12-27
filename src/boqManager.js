@@ -35,6 +35,7 @@ class BoqManager {
     this.watchDir = watchDir;
     this.excelFileName = excelFileName;
     this.excelQueue = Promise.resolve();
+    this.intakeQueue = Promise.resolve();
     this.processingFiles = new Set();
   }
 
@@ -194,7 +195,14 @@ class BoqManager {
     }
   }
 
-  async handleCloudBoqIntake({ driveFileId, fileName, country, siteId, siteName, pdfBuffer }) {
+  handleCloudBoqIntake(payload) {
+    // Serialize cloud BOQ OCR intake so concurrent uploads never OOM a 512MB Render container
+    const run = this.intakeQueue.then(() => this._processCloudBoqIntake(payload));
+    this.intakeQueue = run.catch(() => {});
+    return run;
+  }
+
+  async _processCloudBoqIntake({ driveFileId, fileName, country, siteId, siteName, pdfBuffer }) {
     const cloudDir = path.join(ORIGINALS_DIR, '_cloud_boq_intake');
     fs.mkdirSync(cloudDir, { recursive: true });
     const safeName = path.basename(fileName);

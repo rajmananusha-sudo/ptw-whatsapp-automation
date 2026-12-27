@@ -3,6 +3,8 @@ const path = require('path');
 const zlib = require('zlib');
 const pdfParse = require('pdf-parse');
 const sharp = require('sharp');
+sharp.cache(false);
+sharp.concurrency(1);
 const { PDFDocument, PDFName, PDFRawStream } = require('pdf-lib');
 const { createWorker } = require('tesseract.js');
 const {
@@ -49,7 +51,7 @@ async function preprocessImageForOcr(rawImgBuf) {
   try {
     const meta = await sharp(rawImgBuf).metadata();
     if (!meta.width || meta.width < 10) return rawImgBuf;
-    const targetW = Math.min(3200, Math.max(meta.width, Math.round(meta.width * 2.5)));
+    const targetW = Math.min(2000, Math.max(meta.width, Math.round(meta.width * 2.1)));
     return await sharp(rawImgBuf)
       .resize({ width: targetW })
       .grayscale()
@@ -80,7 +82,7 @@ async function buildPageBreakOverlapStrip(imgTopBuf, imgBottomBuf) {
         { input: s1, top: 0, left: 0 },
         { input: s2, top: stripH1, left: 0 }
       ])
-      .resize({ width: Math.min(3200, Math.round(w * 2.5)) })
+      .resize({ width: Math.min(2000, Math.round(w * 2.1)) })
       .grayscale()
       .normalize()
       .sharpen()
