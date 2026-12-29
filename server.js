@@ -12,7 +12,77 @@ const { WhatsAppService } = require('./src/whatsappService');
 const { WorkflowManager } = require('./src/workflowManager');
 const { BoqManager } = require('./src/boqManager');
 const { classifyBoqFile, BOQ_EXCEL_FILENAME } = require('./src/boqCatalog');
-const { getCloudSyncUrl, getCloudSyncSecret } = require('./src/cloudDriveSync');
+const { getCloudSyncUrl, getCloudSyncSecret, deleteCloudFile } = require('./src/cloudDriveSync');
+
+function removeLocalFileSafe(filePath) {
+  if (!filePath || typeof filePath !== 'string') return false;
+  try {
+    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      fs.unlinkSync(filePath);
+      return true;
+    }
+  } catch (err) {
+    console.warn(`Failed to delete local file ${filePath}:`, err.message);
+  }
+  return false;
+}
+
+function removeLocalDirSafe(dirPath) {
+  if (!dirPath || typeof dirPath !== 'string') return false;
+  try {
+    if (fs.existsSync(dirPath)) {
+      fs.rmSync(dirPath, { recursive: true, force: true });
+      return true;
+    }
+  } catch (err) {
+    console.warn(`Failed to delete local dir ${dirPath}:`, err.message);
+  }
+  return false;
+}
+
+function collectAndDeleteRecordFiles(rec, recordId) {
+  let removed = 0;
+  const candidates = [
+    rec.originalLocalPath,
+    rec.workingPdfPath,
+    rec.approvedPdfPath,
+    rec.drivePath
+  ];
+  for (const stg of [rec.stage1, rec.stage2, rec.stage3]) {
+    if (stg && Array.isArray(stg.photos)) {
+      for (const p of stg.photos) {
+        if (p && p.localPath) candidates.push(p.localPath);
+      }
+    }
+  }
+  const seen = new Set();
+  for (const p of candidates) {
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    if (removeLocalFileSafe(p)) removed += 1;
+  }
+  if (recordId) {
+    const uploadDir = path.join(UPLOADS_DIR, recordId);
+    if (removeLocalDirSafe(uploadDir)) removed += 1;
+  }
+  return removed;
+}
+
+function markKnownFileDeleted(store, rec) {
+  if (!store?.state?.knownFiles || !rec) return;
+  const keys = [rec.drivePath, rec.relativePath, rec.driveFileId && `drive:${rec.driveFileId}`]
+    .filter(Boolean)
+    .map((k) => String(k));
+  for (const k of keys) {
+    if (store.state.knownFiles[k]) {
+      store.state.knownFiles[k] = {
+        ...store.state.knownFiles[k],
+        status: 'deleted',
+        deletedAt: new Date().toISOString()
+      };
+    }
+  }
+}
 
 const PORT = Number(process.env.PORT || 4290);
 const DRIVE_WATCH_DIR = process.env.DRIVE_WATCH_DIR || 'G:\\My Drive\\Civil Checksheet Submissions';
@@ -381,6 +451,55 @@ app.get('/api/ptws/:id/pdf', async (req, res) => {
   const rec = store.getRecord(req.params.id);
   if (!rec) return res.status(404).send('PTW not found');
   await streamRecordPdf(rec, res, false);
+});
+
+app.delete('/api/ptws/:id', async (req, res) => {
+  try {
+    const deleted = store.deleteRecord(req.params.id);
+    if (!deleted) return res.status(404).json({ ok: false, error: 'PTW not found' });
+
+    const localFilesRemoved = collectAndDeleteRecordFiles(deleted, req.params.id);
+    markKnownFileDeleted(store, deleted);
+    store.save();
+
+    let driveDeleted = false;
+    let driveMessage = '';
+    if (deleted.driveFileId) {
+      try {
+        const dRes = await deleteCloudFile({
+          driveFileId: deleted.driveFileId,
+          fileName: deleted.fileName,
+          siteId: deleted.siteId,
+          country: deleted.country,
+          kind: 'PTW'
+        });
+        driveDeleted = Boolean(dRes && dRes.ok && !dRes.skipped);
+        driveMessage = dRes?.skipped
+          ? 'Cloud Drive sync not configured'
+          : driveDeleted
+            ? 'Deleted from Google Drive'
+            : (dRes?.error || 'Drive deletion not supported by bridge');
+      } catch (err) {
+        driveMessage = `Drive cleanup warning: ${err.message}`;
+      }
+    }
+
+    await workflow.refreshExcel();
+    store.addLog(
+      'warn',
+      `Admin permanently deleted PTW ${deleted.ptwRefNumber || deleted.id} (${deleted.siteId}). Local files removed: ${localFilesRemoved}.`
+    );
+    res.json({
+      ok: true,
+      kind: 'PTW',
+      deletedId: req.params.id,
+      localFilesRemoved,
+      driveDeleted,
+      driveMessage
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 app.post('/api/ptws/reextract-refs', async (req, res) => {
@@ -762,10 +881,52 @@ app.post('/api/boq/:id/reextract', async (req, res) => {
 });
 
 app.delete('/api/boq/:id', async (req, res) => {
-  const deleted = store.deleteBoqRecord(req.params.id);
-  if (!deleted) return res.status(404).json({ ok: false, error: 'BOQ not found' });
-  await boqManager.refreshBoqExcel();
-  res.json({ ok: true, deletedId: req.params.id });
+  try {
+    const deleted = store.deleteBoqRecord(req.params.id);
+    if (!deleted) return res.status(404).json({ ok: false, error: 'BOQ not found' });
+
+    const localFilesRemoved = collectAndDeleteRecordFiles(deleted, req.params.id);
+    markKnownFileDeleted(store, deleted);
+    store.save();
+
+    let driveDeleted = false;
+    let driveMessage = '';
+    if (deleted.driveFileId) {
+      try {
+        const dRes = await deleteCloudFile({
+          driveFileId: deleted.driveFileId,
+          fileName: deleted.fileName,
+          siteId: deleted.siteId,
+          country: deleted.country,
+          kind: 'BOQ'
+        });
+        driveDeleted = Boolean(dRes && dRes.ok && !dRes.skipped);
+        driveMessage = dRes?.skipped
+          ? 'Cloud Drive sync not configured'
+          : driveDeleted
+            ? 'Deleted from Google Drive'
+            : (dRes?.error || 'Drive deletion not supported by bridge');
+      } catch (err) {
+        driveMessage = `Drive cleanup warning: ${err.message}`;
+      }
+    }
+
+    await boqManager.refreshBoqExcel();
+    store.addLog(
+      'warn',
+      `Admin permanently deleted BOQ ${deleted.boqRefNumber || deleted.id} (${deleted.siteId}). Local files removed: ${localFilesRemoved}.`
+    );
+    res.json({
+      ok: true,
+      kind: 'BOQ',
+      deletedId: req.params.id,
+      localFilesRemoved,
+      driveDeleted,
+      driveMessage
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 app.get('/api/boq/token/:token', async (req, res) => {

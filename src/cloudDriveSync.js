@@ -120,6 +120,18 @@ async function pushCloudApprovedBoqAndEmail({
   });
 }
 
+async function deleteCloudFile({ driveFileId, fileName, siteId, country, kind }) {
+  if (!getCloudSyncUrl() || !driveFileId) return { skipped: true };
+  return postToAppsScript({
+    action: 'delete_file',
+    fileId: driveFileId,
+    fileName,
+    siteId,
+    country,
+    kind
+  });
+}
+
 module.exports = {
   getCloudSyncUrl,
   getCloudSyncSecret,
@@ -129,5 +141,6 @@ module.exports = {
   loadCloudState,
   saveCloudAsset,
   loadCloudAssetToFile,
-  pushCloudApprovedBoqAndEmail
+  pushCloudApprovedBoqAndEmail,
+  deleteCloudFile
 };

@@ -368,7 +368,7 @@
               <th>Stage 1 (Approver)</th>
               <th>Stage 2 (Authoriser — Mandatory)</th>
               <th>Stage 3 (Audit — Optional)</th>
-              <th>Actions</th>
+              <th style="min-width:165px;">Actions</th>
             </tr>
           </thead>
           <tbody id="workflowsTbody"></tbody>
@@ -541,12 +541,31 @@
                 <th>Stage 1: QE</th>
                 <th>Stage 2: DE (Final)</th>
                 <th>Amounts (UGX)</th>
-                <th>Actions</th>
+                <th style="min-width:165px;">Actions</th>
               </tr>
             </thead>
             <tbody id="boqTbody"></tbody>
           </table>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Permanent Delete Confirmation Modal (Admin Only) -->
+  <div id="deleteModal" style="display:none;position:fixed;inset:0;background:rgba(2,6,23,0.78);z-index:2000;align-items:center;justify-content:center;padding:16px;">
+    <div class="card" style="max-width:440px;width:100%;border:1px solid rgba(220,38,38,0.55);box-shadow:0 20px 60px rgba(0,0,0,0.65);padding:22px;">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+        <span style="font-size:24px;">🗑️</span>
+        <h2 style="margin:0;color:#fca5a5;font-size:17px;">Permanent Delete (Admin Only)</h2>
+      </div>
+      <p id="deleteModalDesc" style="margin:0 0 12px;color:#e2e8f0;font-size:13.5px;line-height:1.45;"></p>
+      <div style="background:rgba(220,38,38,0.12);border:1px solid rgba(220,38,38,0.35);border-radius:10px;padding:10px 12px;font-size:12px;color:#fecaca;margin-bottom:16px;">
+        This will permanently remove the record, its access links, stored PDF/photos, and refresh the Excel report. This action cannot be undone.
+      </div>
+      <div id="deleteModalError" style="display:none;color:#fca5a5;font-size:12px;margin-bottom:10px;"></div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;">
+        <button id="btnCancelDelete" type="button" class="btn btn-slate" onclick="closeDeleteModal()">Cancel</button>
+        <button id="btnConfirmDelete" type="button" class="btn btn-red" onclick="confirmDeleteRecord()">🗑️ Delete Permanently</button>
       </div>
     </div>
   </div>
@@ -886,6 +905,7 @@
                 <a class="btn btn-sm btn-slate" href="/api/ptws/${r.id}/pdf" target="_blank">📄 PDF</a>
                 ${activeLink ? `<a class="btn btn-sm btn-blue" href="${activeLink}" target="_blank">🔗 Open Stage</a>` : ''}
                 ${activeLink ? `<button class="btn btn-sm btn-amber" onclick="resendStage('${r.id}')">📲 Resend WA</button>` : ''}
+                <button class="btn btn-sm btn-red" onclick="openDeleteModal('ptw', '${r.id}', '${String(r.siteId || '')} — ${String(r.ptwRefNumber || r.id).replace(/'/g, '')}')">🗑️ Delete</button>
               </div>
             </td>
           </tr>
@@ -1158,6 +1178,7 @@
                 <a class="btn btn-sm btn-slate" href="/api/boq/${r.id}/pdf" target="_blank">📄 PDF</a>
                 ${activeLink ? `<a class="btn btn-sm btn-blue" href="${activeLink}" target="_blank">🔗 Open</a>` : ''}
                 <button class="btn btn-sm btn-amber" onclick="resendBoq('${r.id}')">📲 Resend WA</button>
+                <button class="btn btn-sm btn-red" onclick="openDeleteModal('boq', '${r.id}', '${String(r.siteId || '')} — ${String(r.boqRefNumber || r.id).replace(/'/g, '')}')">🗑️ Delete</button>
               </div>
             </td>
           </tr>
@@ -1171,6 +1192,68 @@
       if (!res.ok || !json.ok) return alert(json.error || 'Failed to resend BOQ WhatsApp');
       alert(`WhatsApp sent for BOQ Stage ${json.stage}!`);
     }
+
+    let pendingDelete = null;
+
+    function openDeleteModal(kind, id, label) {
+      pendingDelete = { kind, id, label };
+      const modal = document.getElementById('deleteModal');
+      const desc = document.getElementById('deleteModalDesc');
+      const errEl = document.getElementById('deleteModalError');
+      const btnConfirm = document.getElementById('btnConfirmDelete');
+      const typeLabel = kind === 'ptw' ? 'PTW Workflow' : 'BOQ Checksheet';
+      desc.innerHTML = `Are you sure you want to permanently delete this <strong>${typeLabel}</strong>?<br/><span class="mono" style="color:#93c5fd;">${label || id}</span>`;
+      errEl.style.display = 'none';
+      errEl.textContent = '';
+      btnConfirm.disabled = false;
+      btnConfirm.textContent = '🗑️ Delete Permanently';
+      modal.style.display = 'flex';
+    }
+
+    function closeDeleteModal() {
+      document.getElementById('deleteModal').style.display = 'none';
+      pendingDelete = null;
+    }
+
+    async function confirmDeleteRecord() {
+      if (!pendingDelete) return;
+      const { kind, id } = pendingDelete;
+      const btnConfirm = document.getElementById('btnConfirmDelete');
+      const errEl = document.getElementById('deleteModalError');
+      btnConfirm.disabled = true;
+      btnConfirm.textContent = 'Deleting...';
+      errEl.style.display = 'none';
+
+      const endpoint = kind === 'ptw'
+        ? `/api/ptws/${encodeURIComponent(id)}`
+        : `/api/boq/${encodeURIComponent(id)}`;
+
+      try {
+        const res = await fetch(endpoint, { method: 'DELETE' });
+        const json = await res.json();
+        if (!res.ok || !json.ok) {
+          throw new Error(json.error || `Delete failed (HTTP ${res.status})`);
+        }
+        closeDeleteModal();
+        if (kind === 'ptw') {
+          await refreshStatus();
+        } else {
+          await loadBoqAdmin();
+        }
+        const extra = json.driveMessage ? `\nDrive: ${json.driveMessage}` : '';
+        alert(`${kind.toUpperCase()} record permanently deleted (${json.localFilesRemoved || 0} local file(s) removed).${extra}`);
+      } catch (err) {
+        btnConfirm.disabled = false;
+        btnConfirm.textContent = '🗑️ Delete Permanently';
+        errEl.textContent = err.message;
+        errEl.style.display = 'block';
+      }
+    }
+
+    // Backwards-compatible alias
+    window.deleteWorkflow = function(id) {
+      openDeleteModal('ptw', id, id);
+    };
 
     refreshStatus();
     loadBoqAdmin();

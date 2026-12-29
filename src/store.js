@@ -231,6 +231,19 @@ class Store {
     return record;
   }
 
+  deleteRecord(ptwId) {
+    const rec = this.state.records[ptwId];
+    if (!rec) return null;
+    delete this.state.records[ptwId];
+    if (this.state.tokens) {
+      for (const [tok, info] of Object.entries(this.state.tokens)) {
+        if (info && info.ptwId === ptwId) delete this.state.tokens[tok];
+      }
+    }
+    this.save();
+    return rec;
+  }
+
   // ---- BOQ Checksheet Store Methods ----
 
   createBoqToken(boqId, stage) {
@@ -273,7 +286,7 @@ class Store {
 
   deleteBoqRecord(boqId) {
     const rec = (this.state.boqRecords || {})[boqId];
-    if (!rec) return false;
+    if (!rec) return null;
     delete this.state.boqRecords[boqId];
     if (this.state.boqTokens) {
       for (const [tok, info] of Object.entries(this.state.boqTokens)) {
@@ -281,7 +294,7 @@ class Store {
       }
     }
     this.save();
-    return true;
+    return rec;
   }
 
   // ---- Foundation Depth Tagging ----
